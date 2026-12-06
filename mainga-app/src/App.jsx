@@ -648,6 +648,10 @@ function MaingaApp() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  // quem não é administrador nunca fica no painel (ex: depois de terminar a sessão)
+  useEffect(() => {
+    if (view === "admin" && !isAdmin) setView("feed");
+  }, [view, isAdmin]);
   const [showSplash, setShowSplash] = useState(true);
   const [checkingSession, setCheckingSession] = useState(true);
   // texto de entrada (a história da Mainga): aparece na primeira visita deste dispositivo
@@ -1443,7 +1447,7 @@ function MaingaApp() {
             )}
             {view === "registar" && (
               session
-                ? <Registar onSubmit={addDonor} existing={myDonor} onDelete={deleteDonor} onEnablePush={enablePushNotifications} showToast={showToast} institutions={institutionsPublic} />
+                ? <Registar onSubmit={addDonor} existing={myDonor} onDelete={deleteDonor} onEnablePush={enablePushNotifications} onGoFeed={() => setView("feed")} showToast={showToast} institutions={institutionsPublic} />
                 : renderAuthForm("Entre com o seu email para se registar como doador.")
             )}
             {view === "publicar" && (
@@ -1451,23 +1455,19 @@ function MaingaApp() {
                 ? <Publicar donors={donors} onSubmit={addRequest} onDone={() => setView("feed")} showToast={showToast} verifiedName={verifiedRequesters[session?.user?.id]} onGoInstituicao={() => setView("instituicao")} />
                 : renderAuthForm("Entre com o seu email para publicar um pedido.")
             )}
-            {view === "admin" && (
-              session
-                ? (
-                  <Admin
-                    institutions={institutionsVisible}
-                    onSetInstitutionStatus={setInstitutionStatus}
-                    isAdmin={isAdmin}
-                    donors={donors}
-                    requests={requests}
-                    verifiedRequesters={verifiedRequesters}
-                    onDeleteDonor={deleteDonor}
-                    onDeleteRequest={deleteRequestAdmin}
-                    onApproveRequest={approveRequest}
-                    onAddVerifiedRequester={addVerifiedRequester}
-                  />
-                )
-                : renderAuthForm("Entre com o seu email para aceder ao painel administrador.")
+            {view === "admin" && session && isAdmin && (
+              <Admin
+                institutions={institutionsVisible}
+                onSetInstitutionStatus={setInstitutionStatus}
+                isAdmin={isAdmin}
+                donors={donors}
+                requests={requests}
+                verifiedRequesters={verifiedRequesters}
+                onDeleteDonor={deleteDonor}
+                onDeleteRequest={deleteRequestAdmin}
+                onApproveRequest={approveRequest}
+                onAddVerifiedRequester={addVerifiedRequester}
+              />
             )}
             {(view === "sobre" || view === "privacidade" || view === "termos") && (
               <Legal page={view} onNavigate={setView} />
@@ -1488,9 +1488,11 @@ function MaingaApp() {
           <button onClick={() => setView("termos")} style={{ color: C.line }} className="underline">
             {t(lang, "footer_terms")}
           </button>
-          <button onClick={() => setView("admin")} style={{ color: C.line }} className="underline">
-            {t(lang, "footer_admin")}
-          </button>
+          {session && isAdmin && (
+            <button onClick={() => setView("admin")} style={{ color: C.line }} className="underline">
+              {t(lang, "footer_admin")}
+            </button>
+          )}
           <button onClick={() => setView("instituicao")} style={{ color: C.line }} className="underline">
             para instituições
           </button>
@@ -2179,6 +2181,14 @@ function RequestCard({ r, donors, isOwner, verifiedInstitution, myBloodType, onC
             </a>
             <a href={whatsappLink(r.contactPhone, `Olá! Vi o pedido de ${r.bloodType} para ${r.place} na Mainga. Sou compatível e quero ajudar.`)} target="_blank" rel="noopener noreferrer">
               <Btn variant="gold" icon={MessageCircle}>Contactar</Btn>
+            </a>
+            <a
+              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.place}, ${r.city}, ${r.province}, Angola`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Abrir no Google Maps"
+            >
+              <Btn variant="subtle" icon={MapPin}>Como chegar</Btn>
             </a>
             <button
               type="button"
@@ -3022,7 +3032,8 @@ function Procurar({ donors, onReveal, lang }) {
 }
 
 /* ---------- REGISTAR ---------- */
-function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, institutions }) {
+function Registar({ onSubmit, existing, onDelete, onEnablePush, onGoFeed, showToast, institutions }) {
+  const [justRegistered, setJustRegistered] = useState(false);
   const [name, setName] = useState("");
   const [age, setAge] = useState("");
   const [sex, setSex] = useState(null);
@@ -3085,6 +3096,7 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
       return;
     }
     setError("");
+    setJustRegistered(true);
     onSubmit({
       name,
       age: ageNum,
@@ -3116,6 +3128,76 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
 
     setStep(0); setName(""); setAge(""); setSex(null); setBloodType(null); setPhone(""); setCity(""); setLastDonationDate(""); setPartnerInstitution(""); setInstitutionId("");
   };
+
+  if (existing && justRegistered) {
+    const inviteText = `🩸 Acabei de me registar como doador de sangue na Mainga. É gratuito e demora 2 minutos. Se formos muitos, ninguém fica à espera de sangue. Registe-se também: ${SITE_URL}`;
+    const eligibleDate = donorEligibleDate(existing.lastDonationDate, existing.sex);
+    const eligible = donorIsEligible(existing);
+    return (
+      <>
+        {eligibilityModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center px-4" style={{ background: "rgba(0,0,0,0.8)" }}>
+            <div className="max-w-sm w-full rounded-2xl p-6 text-center" style={{ background: C.surface, border: `2px solid ${C.gold}` }}>
+              <ShieldAlert size={36} color={C.gold} className="mx-auto mb-4" />
+              <h2 className="text-lg font-extrabold mb-3 uppercase tracking-wide" style={{ color: C.gold }}>Ainda não pode doar</h2>
+              <p className="text-sm mb-2" style={{ color: C.paper }}>Por regra obrigatória de segurança, é preciso esperar:</p>
+              <p className="text-3xl font-extrabold mb-3" style={{ color: C.paper, fontFamily: "'Bricolage Grotesque', sans-serif" }}>{eligibilityModal.months}</p>
+              <p className="text-sm mb-1" style={{ color: C.muted }}>entre doações. Só volta a ficar disponível a partir de:</p>
+              <p className="text-lg font-extrabold mb-6" style={{ color: C.paper }}>{eligibilityModal.eligibleDate.toLocaleDateString("pt-PT")}</p>
+              <Btn full onClick={() => setEligibilityModal(null)}>Entendi</Btn>
+            </div>
+          </div>
+        )}
+        <div className="fadeUp max-w-md mx-auto py-8">
+          <div className="text-center mb-7">
+            <div className="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4" style={{ background: C.garnetSoft, boxShadow: `0 0 0 8px ${C.garnetSoft}` }}>
+              <Heart size={34} color={C.garnet} fill={C.garnet} />
+            </div>
+            <h2 className="text-2xl font-extrabold mb-2" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>
+              Obrigado, {existing.name.split(" ")[0]}.
+            </h2>
+            <p className="text-sm" style={{ color: C.muted }}>
+              Já faz parte da Mainga. Alguém, algures, pode vir a agradecer-lhe por este passo.
+            </p>
+            {!existing.diaspora && (
+              <div className="mt-4 inline-block rounded-full px-4 py-1.5 text-xs font-semibold" style={{ background: eligible ? C.greenSoft : C.goldSoft, color: eligible ? C.green : C.gold }}>
+                {eligible ? "Já pode doar sangue neste momento" : `Pode doar de novo a partir de ${eligibleDate.toLocaleDateString("pt-PT")}`}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl p-5 mb-4" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+            <div className="text-xs font-bold uppercase tracking-wide mb-3" style={{ color: C.gold, fontFamily: "'JetBrains Mono', monospace" }}>O que acontece agora</div>
+            <ol className="space-y-3 text-sm" style={{ color: C.muted }}>
+              <li className="flex gap-3">
+                <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: C.garnet, color: "#fff" }}>1</span>
+                <span>{existing.diaspora
+                  ? "Pode partilhar pedidos e espalhar a Mainga. Não aparece nas correspondências, porque doar exige estar em Angola."
+                  : <>Quando alguém precisar de sangue compatível com o seu grupo (<strong style={{ color: C.paper }}>{existing.bloodType}</strong>) perto de si, o pedido aparece-lhe aqui.</>}</span>
+              </li>
+              <li className="flex gap-3">
+                <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: C.garnet, color: "#fff" }}>2</span>
+                <span>O seu telefone fica protegido. Só quem tem conta e pede para revelar o contacto o vê.</span>
+              </li>
+              <li className="flex gap-3">
+                <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0" style={{ background: C.garnet, color: "#fff" }}>3</span>
+                <span>Antes de cada doação, a equipa de saúde faz uma triagem rápida. É ela que decide se pode doar nesse dia.</span>
+              </li>
+            </ol>
+          </div>
+
+          <div className="space-y-2.5">
+            {!existing.diaspora && (
+              <Btn full variant="gold" icon={Bell} onClick={onEnablePush}>Avisar-me no telemóvel quando houver um pedido</Btn>
+            )}
+            <Btn full icon={Send} onClick={() => shareRequest(inviteText)}>Convidar amigos pelo WhatsApp</Btn>
+            <p className="text-xs text-center" style={{ color: C.faint }}>Quanto mais pessoas registadas, mais depressa um pedido encontra um doador.</p>
+            <Btn full variant="ghost" icon={ArrowRight} onClick={() => { setJustRegistered(false); onGoFeed?.(); }}>Ver pedidos urgentes</Btn>
+          </div>
+        </div>
+      </>
+    );
+  }
 
   if (existing) {
     const eligibleDate = donorEligibleDate(existing.lastDonationDate, existing.sex);
