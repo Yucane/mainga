@@ -467,6 +467,36 @@ function whatsappLink(phone, text) {
   return `https://wa.me/${clean.replace(/^\+/, "")}?text=${encodeURIComponent(text)}`;
 }
 
+const SITE_URL = "https://doarmainga.com";
+
+// mensagem pronta para WhatsApp: clara, com o que importa e o link do site
+function buildShareText(r, verifiedName) {
+  const head = r.urgency === "critica" ? "🚨 URGENTE" : "🩸 Pedido de sangue";
+  return (
+    `${head}: precisa-se de sangue ${r.bloodType} em ${r.place}, ${r.city} (${r.province}). ` +
+    `${r.units} unidade${r.units > 1 ? "s" : ""}.` +
+    `${verifiedName ? ` Pedido verificado (${verifiedName}).` : ""}\n` +
+    `Contacto: ${r.contactPhone}\n` +
+    `Veja e partilhe: ${SITE_URL}\n` +
+    `Uma partilha pode salvar uma vida.`
+  );
+}
+
+async function shareRequest(text) {
+  if (typeof navigator !== "undefined" && navigator.share) {
+    try { await navigator.share({ text }); return; } catch (err) { if (err?.name === "AbortError") return; }
+  }
+  window.open(whatsappLink("", text), "_blank", "noopener,noreferrer");
+}
+
+// aceita "923 456 789", "00244923456789" ou "+244923456789"; devolve +244… ou null se não der
+function toInternationalPhone(raw) {
+  let p = (raw || "").replace(/[\s().-]/g, "");
+  if (p.startsWith("00")) p = "+" + p.slice(2);
+  if (/^9\d{8}$/.test(p)) p = "+244" + p;
+  return /^\+\d{8,15}$/.test(p) ? p : null;
+}
+
 /* ---------- traduções (PT / EN) ---------- */
 const TR = {
   pt: {
@@ -1766,6 +1796,75 @@ function SectionTitle({ kicker, title, children }) {
   );
 }
 
+function CompatibilityGuide() {
+  const [mine, setMine] = useState("O+");
+  const canGiveTo = BLOOD_TYPES.filter((t) => compatibleDonorTypes(t).includes(mine));
+  const canReceiveFrom = compatibleDonorTypes(mine);
+  const chip = (t, tone) => (
+    <span key={t} className="inline-flex items-center justify-center rounded-full font-bold" style={{ minWidth: 46, height: 36, padding: "0 10px", background: tone === "give" ? C.garnetSoft : C.greenSoft, color: tone === "give" ? C.garnet : C.green, fontFamily: "'JetBrains Mono', monospace", fontSize: 13 }}>
+      {t}
+    </span>
+  );
+  return (
+    <div className="rounded-2xl p-5 sm:p-6" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>O meu grupo sanguíneo</div>
+      <div className="flex gap-2 flex-wrap mb-5">
+        {BLOOD_TYPES.map((t) => (
+          <button
+            key={t}
+            onClick={() => setMine(t)}
+            aria-pressed={mine === t}
+            className="px-3.5 h-10 rounded-full text-sm font-bold"
+            style={{ fontFamily: "'JetBrains Mono', monospace", background: mine === t ? C.garnet : C.surfaceRaised, color: mine === t ? "#fff" : C.muted, border: `1.5px solid ${mine === t ? C.garnet : C.line}` }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      <div className="grid sm:grid-cols-2 gap-4">
+        <div>
+          <div className="text-sm font-bold mb-2" style={{ color: C.paper }}>Posso doar para</div>
+          <div className="flex gap-1.5 flex-wrap">{canGiveTo.map((t) => chip(t, "give"))}</div>
+        </div>
+        <div>
+          <div className="text-sm font-bold mb-2" style={{ color: C.paper }}>Posso receber de</div>
+          <div className="flex gap-1.5 flex-wrap">{canReceiveFrom.map((t) => chip(t, "get"))}</div>
+        </div>
+      </div>
+      <p className="text-xs mt-4" style={{ color: C.faint }}>
+        Guia geral de compatibilidade. A decisão final é sempre da equipa de saúde do hospital ou banco de sangue.
+      </p>
+    </div>
+  );
+}
+
+const FAQ_ITEMS = [
+  ["A Mainga é gratuita?", "Sim, para doadores e para famílias. Não cobramos nada, não vendemos sangue e não vendemos contactos de ninguém."],
+  ["Quem pode doar sangue?", "Pessoas entre 18 e 69 anos, com boa saúde. Entre duas doações é preciso esperar pelo menos 3 meses (homens) ou 4 meses (mulheres). Antes de cada doação, a equipa de saúde faz uma triagem rápida e decide se pode doar nesse dia."],
+  ["Quanto tempo demora doar?", "A colheita em si demora cerca de 10 a 15 minutos. Com a triagem e o descanso no fim, conte com cerca de uma hora."],
+  ["Dói?", "Sente-se uma picada de agulha, como numa análise ao sangue. A maioria das pessoas diz que o mais difícil é decidir ir."],
+  ["Tenho uma doença ou tomo medicação. Posso doar?", "Depende. Diga sempre à equipa de saúde na triagem. É ela que decide, para proteger tanto a si como a quem recebe o sangue."],
+  ["Quem vê o meu número de telefone?", "Só quem tem conta e carrega em \"revelar contacto\", e com um limite diário de segurança. O seu número não aparece aberto no site."],
+  ["A Mainga recolhe ou guarda sangue?", "Não. A Mainga liga quem precisa a quem pode doar. A colheita é sempre feita em hospitais e bancos de sangue."],
+  ["Como sei que um pedido é verdadeiro?", "Procure o selo Verificado: significa que a equipa da Mainga confirmou a identidade da instituição. Qualquer pessoa pode sinalizar um pedido suspeito, e convém sempre confirmar com o hospital antes de se deslocar."],
+];
+
+function FaqSection() {
+  return (
+    <div className="rounded-2xl overflow-hidden" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      {FAQ_ITEMS.map(([q, a], i) => (
+        <details key={q} className="group" style={{ borderTop: i === 0 ? "none" : `1px solid ${C.line}` }}>
+          <summary className="flex items-center justify-between gap-3 px-5 py-4 cursor-pointer list-none font-semibold text-sm" style={{ color: C.paper }}>
+            {q}
+            <ChevronRight size={16} color={C.muted} className="shrink-0 transition-transform group-open:rotate-90" />
+          </summary>
+          <p className="px-5 pb-4 text-sm" style={{ color: C.muted }}>{a}</p>
+        </details>
+      ))}
+    </div>
+  );
+}
+
 function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedRequesters, institutions = [], onCloseRequest, onReportRequest, goPublicar, goDoar, goProcurar, goInstituicao, lang }) {
   const [filterProvince, setFilterProvince] = useState("Todas");
   const [onlyVerified, setOnlyVerified] = useState(false);
@@ -1949,6 +2048,17 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
         </div>
       </section>
 
+      {/* compatibilidade e dúvidas */}
+      <section className="mb-14">
+        <SectionTitle kicker={lang === "en" ? "Good to know" : "Bom saber"} title={lang === "en" ? "Who can give to whom?" : "Quem pode doar a quem?"} />
+        <CompatibilityGuide />
+      </section>
+
+      <section id="faq" className="mb-14 scroll-mt-20">
+        <SectionTitle kicker={lang === "en" ? "Questions" : "Dúvidas frequentes"} title={lang === "en" ? "Everything you wanted to ask" : "Tudo o que gostava de perguntar"} />
+        <FaqSection />
+      </section>
+
       {/* convite final */}
       <section className="relative rounded-2xl overflow-hidden text-center" style={{ border: `1px solid ${C.line}` }}>
         <Photo src={HERO_PHOTOS[3].url} className="absolute inset-0 w-full h-full object-cover" style={{ filter: "brightness(0.35)" }} />
@@ -1996,7 +2106,7 @@ function RequestCard({ r, donors, isOwner, verifiedInstitution, myBloodType, onC
     (d) => compatibleTypes.includes(d.bloodType) && d.province === r.province && d.available && donorIsEligible(d)
   );
   const urgencyTone = r.urgency === "critica" ? "garnet" : r.urgency === "alta" ? "gold" : "muted";
-  const shareText = `🩸 Pedido urgente de sangue (${r.bloodType}) em ${r.city}, ${r.province}. ${r.units} unidade(s) necessária(s) em ${r.place}. Contacto: ${r.contactPhone}. Partilha se puderes ajudar. Mainga`;
+  const shareText = buildShareText(r, verifiedInstitution);
   const flagged = (r.reportCount || 0) >= 3;
   const isCompatibleForMe = myBloodType && compatibleTypes.includes(myBloodType);
 
@@ -2088,11 +2198,16 @@ function RequestCard({ r, donors, isOwner, verifiedInstitution, myBloodType, onC
               <Btn variant="ghost" icon={Check} onClick={onClose}>Resolvido</Btn>
             )}
           </div>
-          <a href={whatsappLink("", shareText)} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold" style={{ color: C.faint }}>
-            ou partilhar com mais alguém →
-          </a>
         </div>
       </div>
+      <button
+        type="button"
+        onClick={() => shareRequest(shareText)}
+        className="mt-4 w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-bold transition-transform active:scale-[0.99]"
+        style={{ background: C.greenSoft, color: C.green, border: `1px solid ${C.green}` }}
+      >
+        <Send size={15} /> Partilhar no WhatsApp: quem partilha ajuda a encontrar um doador
+      </button>
     </div>
   );
 }
@@ -2930,9 +3045,36 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [eligibilityModal, setEligibilityModal] = useState(null); // { eligibleDate, months } | null
 
+  const [step, setStep] = useState(0);
+  const totalSteps = inAngola ? 3 : 2;
+  const phoneNormalized = toInternationalPhone(phone);
+  const STEP_TITLES = ["Sobre si", "Sangue e contacto", "Onde e quando"];
+
+  const validateStep = (n) => {
+    if (n === 0) {
+      if (!name.trim()) return "Diga-nos o seu nome.";
+      if (!ageValid) return age === "" ? "Indique a sua idade." : "É preciso ter entre 18 e 69 anos para doar sangue em Angola.";
+    }
+    if (n === 1) {
+      if (!bloodType) return "Escolha o seu grupo sanguíneo. Se não sabe, pode perguntar num hospital ou verificar o cartão de doador.";
+      if (!phoneNormalized) return "Número inválido. Escreva-o com o indicativo, por exemplo +244 923 456 789.";
+    }
+    if (n === 2 && inAngola && !city) return "Escolha o seu município ou cidade.";
+    return "";
+  };
+  const goNext = () => {
+    const e = validateStep(step);
+    if (e) { setError(e); return; }
+    setError("");
+    setStep((n) => n + 1);
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* sem problema */ }
+  };
+  const goBack = () => { setError(""); setStep((n) => Math.max(0, n - 1)); };
+
   const submit = (e) => {
     e?.preventDefault?.();
-    if (!canSubmit) {
+    if (!canSubmit || !phoneNormalized) {
+      if (!phoneNormalized && phone) { setError("Número inválido. Escreva-o com o indicativo, por exemplo +244 923 456 789."); return; }
       const missing = [];
       if (!name) missing.push("nome");
       if (!ageValid) missing.push(age === "" ? "idade" : "idade entre 18 e 69 anos (exigência legal para doar sangue em Angola)");
@@ -2948,7 +3090,7 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
       age: ageNum,
       sex,
       bloodType,
-      phone,
+      phone: phoneNormalized,
       whatsapp,
       diaspora: !inAngola,
       province: inAngola ? province : null,
@@ -2972,7 +3114,7 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
       showToast?.("Registo feito! Obrigado por se juntar à Mainga.");
     }
 
-    setName(""); setAge(""); setSex(null); setBloodType(null); setPhone(""); setCity(""); setLastDonationDate(""); setPartnerInstitution(""); setInstitutionId("");
+    setStep(0); setName(""); setAge(""); setSex(null); setBloodType(null); setPhone(""); setCity(""); setLastDonationDate(""); setPartnerInstitution(""); setInstitutionId("");
   };
 
   if (existing) {
@@ -3095,7 +3237,20 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
         Dois minutos agora podem ser o tempo de vida de alguém depois.
       </p>
 
+      <div className="mb-7">
+        <div className="flex items-center justify-between text-xs mb-2" style={{ color: C.muted }}>
+          <span className="font-semibold" style={{ color: C.paper }}>Passo {step + 1} de {totalSteps}: {STEP_TITLES[step]}</span>
+          <span>{step + 1 < totalSteps ? "Quase lá" : "Último passo"}</span>
+        </div>
+        <div className="flex gap-1.5">
+          {Array.from({ length: totalSteps }).map((_, i) => (
+            <div key={i} className="h-1.5 flex-1 rounded-full" style={{ background: i <= step ? C.garnet : C.line, transition: "background .3s" }} />
+          ))}
+        </div>
+      </div>
+
       <div>
+        {step === 0 && (<>
         <Field label="Onde estás neste momento?">
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -3173,6 +3328,9 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
           </div>
         </Field>
 
+        </>)}
+
+        {step === 1 && (<>
         <Field label="Grupo sanguíneo">
           <div className="grid grid-cols-4 gap-2">
             {BLOOD_TYPES.map((t) => (
@@ -3185,7 +3343,7 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
           <input value={phone} onChange={(e) => setPhone(e.target.value)} className={inputClass} style={inputStyle} placeholder={inAngola ? "+244 9XX XXX XXX" : "com indicativo do país"} />
         </Field>
         <p className="text-xs -mt-3 mb-2" style={{ color: C.gold }}>
-          Coloque sempre o indicativo do país antes do número (ex: <strong>+244</strong> Angola, <strong>+351</strong> Portugal, <strong>+49</strong> Alemanha, <strong>+31</strong> Países Baixos). Sem isso, o WhatsApp não abre a conversa correctamente. Útil também para angolanos na diáspora que conheçam alguém à procura de sangue.
+          Número angolano (9XX XXX XXX): acrescentamos o <strong>+244</strong> por si. De outro país, escreva o indicativo (ex: <strong>+351</strong> Portugal).
         </p>
         <p className="text-xs -mt-3 mb-4 flex items-start gap-1.5" style={{ color: C.faint }}>
           <Lock size={13} className="shrink-0 mt-0.5" /> Protegido. Só é mostrado a quem estiver
@@ -3197,7 +3355,9 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
           Este número tem WhatsApp
         </label>
 
-        {inAngola && (
+        </>)}
+
+        {step === 2 && inAngola && (
           <>
             <UseMyLocationButton showToast={showToast} onFound={(prov) => setProvince(prov)} />
             <div className="grid grid-cols-2 gap-3">
@@ -3285,9 +3445,18 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, showToast, insti
             <ShieldAlert size={13} /> {error}
           </p>
         )}
-        <Btn type="button" full icon={UserPlus} onClick={submit}>
-          {inAngola ? "Registar como doador" : "Registar como apoiante"}
-        </Btn>
+        <div className="flex gap-2">
+          {step > 0 && <Btn type="button" variant="ghost" onClick={goBack}>Voltar</Btn>}
+          {step < totalSteps - 1 ? (
+            <div className="flex-1"><Btn type="button" full icon={ArrowRight} onClick={goNext}>Continuar</Btn></div>
+          ) : (
+            <div className="flex-1">
+              <Btn type="button" full icon={UserPlus} onClick={submit}>
+                {inAngola ? "Registar como doador" : "Registar como apoiante"}
+              </Btn>
+            </div>
+          )}
+        </div>
       </div>
     </div>
     </>
@@ -3335,7 +3504,7 @@ function Publicar({ donors, onSubmit, onDone, showToast, verifiedName, onGoInsti
   };
 
   if (posted) {
-    const shareText = `🩸 Pedido urgente de sangue (${posted.bloodType}) em ${posted.city}, ${posted.province}. ${posted.units} unidade(s) necessária(s) em ${posted.place}. Contacto: ${posted.contactPhone}. Partilha se puderes ajudar. Mainga`;
+    const shareText = buildShareText(posted, verifiedName);
     return (
       <div className="fadeUp max-w-lg mx-auto text-center py-10">
         <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4" style={{ background: C.garnetSoft }}>
@@ -3389,9 +3558,9 @@ function Publicar({ donors, onSubmit, onDone, showToast, verifiedName, onGoInsti
         </div>
 
         <div className="flex gap-2">
-          <a href={whatsappLink("", shareText)} target="_blank" rel="noopener noreferrer" className="flex-1">
-            <Btn variant="gold" icon={MessageCircle} full>Partilhar no WhatsApp</Btn>
-          </a>
+          <div className="flex-1">
+            <Btn variant="gold" icon={MessageCircle} full onClick={() => shareRequest(shareText)}>Partilhar no WhatsApp</Btn>
+          </div>
           <Btn variant="ghost" onClick={onDone} icon={ChevronRight}>Ver feed</Btn>
         </div>
       </div>
