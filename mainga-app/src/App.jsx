@@ -622,12 +622,38 @@ function MaingaApp() {
   const [checkingSession, setCheckingSession] = useState(true);
   // texto de entrada (a história da Mainga): aparece na primeira visita deste dispositivo
   const [showIntro, setShowIntro] = useState(() => {
-    try { return localStorage.getItem("mainga_intro_seen") !== "1"; } catch { return true; }
+    try { return localStorage.getItem("mainga_story_v2") !== "1"; } catch { return true; }
   });
   const finishIntro = () => {
     setShowIntro(false);
-    try { localStorage.setItem("mainga_intro_seen", "1"); } catch { /* sem problema */ }
+    try { localStorage.setItem("mainga_story_v2", "1"); } catch { /* sem problema */ }
   };
+  // actualização automática: compara a versão deste ecrã com a que está publicada
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => {
+    if (typeof __BUILD_ID__ === "undefined") return;
+    const check = async (first) => {
+      try {
+        const r = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const { id } = await r.json();
+        if (!id || id === __BUILD_ID__) return;
+        const flag = `mainga_reloaded_${id}`;
+        if (first && !sessionStorage.getItem(flag)) {
+          // abriu uma cópia antiga: recarrega logo, uma única vez
+          sessionStorage.setItem(flag, "1");
+          window.location.reload();
+        } else {
+          setUpdateReady(true);
+        }
+      } catch { /* sem rede ou sem version.json (modo de desenvolvimento) */ }
+    };
+    check(true);
+    const iv = setInterval(() => check(false), 120000);
+    const onVisible = () => { if (document.visibilityState === "visible") check(false); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
   const knownRequestIds = useRef(null);
   const [lang, setLang] = useState(() => {
     try { return localStorage.getItem("mainga_lang") || "pt"; } catch { return "pt"; }
@@ -646,7 +672,7 @@ function MaingaApp() {
   const myBloodTypeRef = useRef(null);
 
   useEffect(() => {
-    const t = setTimeout(() => setShowSplash(false), 3500);
+    const t = setTimeout(() => setShowSplash(false), 1800);
     return () => clearTimeout(t);
   }, []);
 
@@ -1287,13 +1313,17 @@ function MaingaApp() {
         >
           Mainga <span style={{ fontSize: "0.7em" }} aria-hidden="true">🇦🇴</span>
         </span>
-        <p className="text-base max-w-xs" style={{ color: C.paper }}>
-          Uma única doação de sangue pode ser a diferença entre a vida e a morte de alguém. Doe. Salve vidas.
-        </p>
-        <div className="mt-6"><PulseLine w={140} /></div>
+        <div className="mt-2"><PulseLine w={140} /></div>
       </div>
 
       {showIntro && <StoryIntro lang={lang} onDone={finishIntro} />}
+
+      {updateReady && (
+        <div className="fixed top-0 inset-x-0 z-[70] flex items-center justify-center gap-3 px-4 py-2.5 text-sm" style={{ background: C.garnet, color: "#fff" }}>
+          <span>Há uma versão nova da Mainga.</span>
+          <button onClick={() => window.location.reload()} className="font-bold underline">Atualizar agora</button>
+        </div>
+      )}
 
       <header className="sticky top-0 z-20 backdrop-blur" style={{ background: "rgba(20,16,13,0.92)", borderBottom: `1px solid ${C.line}` }}>
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
