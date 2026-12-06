@@ -1,4 +1,4 @@
-const CACHE_NAME = "mainga-shell-v2";
+const CACHE_NAME = "mainga-shell-v3";
 const SHELL_FILES = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -25,10 +25,14 @@ self.addEventListener("activate", (event) => {
 // imagem/fonte" como coisas diferentes).
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
-  if (new URL(event.request.url).origin !== self.location.origin) return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  // a verificação de versão e o próprio service worker nunca passam pela cache
+  if (url.pathname === "/version.json" || url.pathname === "/sw.js") return;
 
   event.respondWith(
-    fetch(event.request)
+    // páginas (navegação) vão sempre buscar a versão mais recente ao servidor
+    fetch(event.request, event.request.mode === "navigate" ? { cache: "reload" } : undefined)
       .then((response) => {
         const copy = response.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
