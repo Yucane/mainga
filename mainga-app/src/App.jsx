@@ -654,9 +654,20 @@ function MaingaApp() {
   }, [view, isAdmin]);
   const [showSplash, setShowSplash] = useState(true);
   const [checkingSession, setCheckingSession] = useState(true);
-  // texto de entrada (a história da Mainga): aparece na primeira visita deste dispositivo
+  // texto de entrada (a história da Mainga): aparece sempre que o site é aberto.
+  // Única excepção: logo a seguir a uma actualização automática da página, para não repetir.
   const [showIntro, setShowIntro] = useState(() => {
-    try { return localStorage.getItem("mainga_story_v2") !== "1"; } catch { return true; }
+    try {
+      if (sessionStorage.getItem("mainga_skip_intro") === "1") {
+        sessionStorage.removeItem("mainga_skip_intro");
+        return false;
+      }
+    } catch { /* sem problema */ }
+    return true;
+  });
+  // quem já leu a história antes pode saltá-la (o botão "Saltar" só aparece a essas pessoas)
+  const [returningVisitor] = useState(() => {
+    try { return localStorage.getItem("mainga_story_v2") === "1"; } catch { return false; }
   });
   const finishIntro = () => {
     setShowIntro(false);
@@ -676,6 +687,7 @@ function MaingaApp() {
         if (first && !sessionStorage.getItem(flag)) {
           // abriu uma cópia antiga: recarrega logo, uma única vez
           sessionStorage.setItem(flag, "1");
+          sessionStorage.setItem("mainga_skip_intro", "1");
           window.location.reload();
         } else {
           setUpdateReady(true);
@@ -1350,7 +1362,7 @@ function MaingaApp() {
         <div className="mt-2"><PulseLine w={140} /></div>
       </div>
 
-      {showIntro && <StoryIntro lang={lang} onDone={finishIntro} />}
+      {showIntro && <StoryIntro lang={lang} onDone={finishIntro} canSkip={returningVisitor} />}
 
       {updateReady && (
         <div className="fixed top-0 inset-x-0 z-[70] flex items-center justify-center gap-3 px-4 py-2.5 text-sm" style={{ background: C.garnet, color: "#fff" }}>
@@ -1586,7 +1598,7 @@ const STORY = {
   },
 };
 
-function StoryIntro({ lang, onDone }) {
+function StoryIntro({ lang, onDone, canSkip }) {
   const story = STORY[lang === "en" ? "en" : "pt"];
   const total = story.paragraphs.length;
   const [shown, setShown] = useState(1);
@@ -1660,10 +1672,15 @@ function StoryIntro({ lang, onDone }) {
           </div>
 
           {!ready && (
-            <div className="mt-8 text-center">
+            <div className="mt-8 text-center flex items-center justify-center gap-5">
               <button onClick={() => setShown(total + 1)} className="text-xs underline" style={{ color: C.faint }}>
                 {lang === "en" ? "Show all" : "Mostrar tudo"}
               </button>
+              {canSkip && (
+                <button onClick={go} className="text-xs underline" style={{ color: C.faint }}>
+                  {lang === "en" ? "Skip (I have read it)" : "Saltar (já li)"}
+                </button>
+              )}
             </div>
           )}
 
