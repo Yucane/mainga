@@ -3,7 +3,7 @@ import {
   Droplet, MapPin, Phone, MessageCircle, Search, UserPlus,
   Siren, Activity, Check, X, ChevronRight, Users, Radio, Send,
   Flag, Lock, ShieldAlert, Heart, Bell, Eye, EyeOff,
-  ShieldCheck, Building2, ArrowRight, Clock, FileCheck2, UserCheck, Home
+  ShieldCheck, Building2, ArrowRight, Clock, FileCheck2, UserCheck, Home, RefreshCw
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import L from "leaflet";
@@ -483,6 +483,7 @@ function buildShareText(r, verifiedName) {
 }
 
 async function shareRequest(text) {
+  buzz();
   if (typeof navigator !== "undefined" && navigator.share) {
     try { await navigator.share({ text }); return; } catch (err) { if (err?.name === "AbortError") return; }
   }
@@ -598,6 +599,73 @@ function timeAgo(ts) {
   return `há ${Math.floor(s / 86400)} d`;
 }
 
+// vibração curta no telemóvel (onde existir) para confirmar um toque importante
+function buzz() {
+  try { navigator.vibrate?.(14); } catch { /* sem problema */ }
+}
+
+function prefersReducedMotion() {
+  try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; }
+}
+
+// número que "sobe" até ao valor final, para dar vida às estatísticas
+function useCountUp(target, duration = 900) {
+  const [val, setVal] = useState(prefersReducedMotion() ? target : 0);
+  useEffect(() => {
+    if (typeof target !== "number" || prefersReducedMotion()) { setVal(target); return; }
+    let raf;
+    const start = performance.now();
+    const from = 0;
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      setVal(Math.round(from + (target - from) * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, duration]);
+  return typeof target === "number" ? val : target;
+}
+
+// faz a página voltar a desenhar-se a cada minuto, para os "há 5 min" se manterem certos
+function useNow(ms = 60000) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+// chuva de gotas de sangue: pequena celebração (ex: depois de se registar)
+function DropBurst() {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setVisible(false), 3600);
+    return () => clearTimeout(t);
+  }, []);
+  const drops = useMemo(() => Array.from({ length: 16 }, (_, i) => ({
+    left: 4 + (i * 6.1) % 92,
+    delay: (i % 6) * 0.18,
+    dur: 1.9 + (i % 5) * 0.25,
+    size: 14 + (i % 4) * 5,
+  })), []);
+  if (!visible) return null;
+  return (
+    <div className="fixed inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 55 }} aria-hidden="true">
+      {drops.map((d, i) => (
+        <svg
+          key={i}
+          viewBox="0 0 24 32"
+          style={{ position: "absolute", top: -40, left: `${d.left}%`, width: d.size, height: d.size * 1.33, animation: `dropFall ${d.dur}s ease-in ${d.delay}s both` }}
+        >
+          <path d="M12 1C12 1 2 14 2 21a10 10 0 0 0 20 0C22 14 12 1 12 1z" fill={i % 3 === 0 ? C.gold : C.garnet} />
+        </svg>
+      ))}
+    </div>
+  );
+}
+
 /* pequeno "apito" de dois tons, sem precisar de nenhum ficheiro de áudio */
 function playCompatibleBeep() {
   try {
@@ -620,6 +688,19 @@ function playCompatibleBeep() {
   }
 }
 
+/* bandeira de Angola (fotografia, public/flag-angola.jpg): igual em todos os dispositivos, ao contrário do emoji */
+function AngolaFlag({ height = "0.62em" }) {
+  return (
+    <img
+      src="/flag-angola.jpg"
+      alt="Bandeira de Angola"
+      width={150}
+      height={100}
+      style={{ height, width: `calc(${height} * 1.5)`, display: "inline-block", verticalAlign: "baseline", borderRadius: 3, marginLeft: "0.2em", boxShadow: "0 1px 4px rgba(0,0,0,0.5)", objectFit: "cover" }}
+    />
+  );
+}
+
 /* ---------- main app ---------- */
 function MaingaApp() {
   const [session, setSession] = useState(null); // { token, user }
@@ -630,6 +711,10 @@ function MaingaApp() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authInfo, setAuthInfo] = useState("");
+  const [authReason, setAuthReason] = useState("");
+  const [lastUpdated, setLastUpdated] = useState(Date.now());
+  const [refreshing, setRefreshing] = useState(false);
+  const returnViewRef = useRef(null);
 
   const [view, setView] = useState(() => {
     // permite abrir directamente em /privacidade, /termos ou /sobre (ex: a partir de um link partilhado,
@@ -710,6 +795,41 @@ function MaingaApp() {
   const [userRole, setUserRole] = useState(() => {
     try { return localStorage.getItem("mainga_role") || null; } catch { return null; }
   });
+  // ao mudar de página, volta ao topo (senão fica a meio da página anterior)
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) { firstView.current = false; return; }
+    try { window.scrollTo({ top: 0, behavior: "auto" }); } catch { /* sem problema */ }
+  }, [view]);
+
+  // instalar como aplicação (Android/Chrome tem botão próprio; iPhone precisa de instruções)
+  const [installEvent, setInstallEvent] = useState(null);
+  const [installDismissed, setInstallDismissed] = useState(() => {
+    try { return localStorage.getItem("mainga_install_dismissed") === "1"; } catch { return false; }
+  });
+  useEffect(() => {
+    const onPrompt = (e) => { e.preventDefault(); setInstallEvent(e); };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
+  const isStandalone = (() => {
+    try { return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true; } catch { return false; }
+  })();
+  const isIOS = (() => {
+    try { return /iphone|ipad|ipod/i.test(window.navigator.userAgent) && !window.MSStream; } catch { return false; }
+  })();
+  const doInstall = async () => {
+    if (!installEvent) return;
+    installEvent.prompt();
+    try { await installEvent.userChoice; } catch { /* sem problema */ }
+    setInstallEvent(null);
+  };
+  const dismissInstall = () => {
+    setInstallDismissed(true);
+    try { localStorage.setItem("mainga_install_dismissed", "1"); } catch { /* sem problema */ }
+  };
+  const showInstall = !isStandalone && !installDismissed && (!!installEvent || isIOS);
+
   const chooseRole = (role) => {
     setUserRole(role);
     try { localStorage.setItem("mainga_role", role); } catch { /* indisponível, sem problema */ }
@@ -841,6 +961,7 @@ function MaingaApp() {
       setVerifiedRequesters(vMap);
       setInstitutionsPublic((instPublicRows || []).map(institutionFromRow));
       setInstitutionsVisible((instVisibleRows || []).map(institutionFromRow));
+      setLastUpdated(Date.now());
     } catch (err) {
       if (!silent) showToast(`Erro ao carregar dados: ${err.message}`, "garnet");
     } finally {
@@ -879,7 +1000,23 @@ function MaingaApp() {
     setSession(newSession);
     persistSession(newSession);
     setPassword("");
-    setView((v) => (v === "entrar" ? "feed" : v));
+    setView((v) => (v === "entrar" ? (returnViewRef.current || "feed") : v));
+    returnViewRef.current = null;
+    setAuthReason("");
+  };
+
+  const refreshFeed = async () => {
+    setRefreshing(true);
+    await loadData(true);
+    setTimeout(() => setRefreshing(false), 500);
+  };
+
+  // pede entrada na conta e, depois de entrar, volta exactamente ao sítio onde a pessoa estava
+  const requireLogin = (reason) => {
+    returnViewRef.current = view;
+    setAuthReason(reason);
+    setAuthMode("entrar");
+    setView("entrar");
   };
 
   const submitAuth = async () => {
@@ -1008,7 +1145,7 @@ function MaingaApp() {
   };
 
   const reportRequest = async (id) => {
-    if (!session) { showToast("Entre com o seu email para sinalizar um pedido.", "gold"); return; }
+    if (!session) { requireLogin("Entre para sinalizar um pedido suspeito. Assim a equipa pode confiar no aviso."); return; }
     try {
       await api.reports.insert(session.token, id, session.user.id);
       setRequests((prev) => prev.map((r) => (r.id === id ? { ...r, reportCount: (r.reportCount || 0) + 1 } : r)));
@@ -1106,7 +1243,7 @@ function MaingaApp() {
 
   const revealContact = async (donorId) => {
     if (!session) {
-      showToast("Entre com o seu email para revelar o contacto.", "gold");
+      requireLogin("Entre para ver o contacto do doador. É grátis, e protege os doadores de chamadas indevidas.");
       return null;
     }
     try {
@@ -1188,10 +1325,20 @@ function MaingaApp() {
       }
       @keyframes fadeUp { from { opacity:0; transform:translateY(6px);} to {opacity:1; transform:translateY(0);} }
       .fadeUp { animation: fadeUp .35s ease both; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes dropFall { 0% { transform: translateY(0) rotate(-8deg); opacity: 0; } 12% { opacity: 1; } 100% { transform: translateY(115vh) rotate(14deg); opacity: 0; } }
+      @keyframes skeletonPulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+      .skeleton { animation: skeletonPulse 1.4s ease-in-out infinite; }
+      button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid ${C.gold}; outline-offset: 2px; }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
       .mainga-tiles { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.45); }
       .pm-wrap { background: transparent; border: none; }
       .pm { width: 100%; height: 100%; border-radius: 50%; display: flex; align-items: center; justify-content: center;
             font: 700 12px 'JetBrains Mono', monospace; transition: transform .15s ease, box-shadow .15s ease; cursor: pointer; box-sizing: border-box; }
+      .pm { position: relative; }
+      .pm-alert::after { content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 2px solid ${C.garnet}; animation: alertRing 1.6s ease-out infinite; }
+      .pm-alert.pm-off { background: ${C.garnet}; color: #fff; border-color: #fff; }
+      @keyframes alertRing { 0% { transform: scale(0.7); opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
       .pm-on { background: ${C.gold}; color: #231506; border: 2px solid rgba(255,255,255,0.9); box-shadow: 0 2px 10px rgba(0,0,0,0.55); }
       .pm-off { background: #6b6b6b; border: 1.5px solid rgba(255,255,255,0.45); }
       .pm:hover { transform: scale(1.18); }
@@ -1228,7 +1375,7 @@ function MaingaApp() {
             <div className="absolute inset-0" style={{ background: "linear-gradient(to bottom, rgba(20,16,13,0.25), rgba(20,16,13,0.96))" }} />
             <div className="absolute inset-0 flex flex-col items-center justify-center">
               <span className="text-2xl font-extrabold tracking-tight" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.paper }}>
-                Mainga <span style={{ fontSize: "0.7em" }} aria-hidden="true">🇦🇴</span>
+                Mainga <AngolaFlag />
               </span>
               <div className="mt-1.5"><PulseLine w={100} /></div>
             </div>
@@ -1357,7 +1504,7 @@ function MaingaApp() {
           className="text-3xl font-extrabold tracking-tight mb-3"
           style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}
         >
-          Mainga <span style={{ fontSize: "0.7em" }} aria-hidden="true">🇦🇴</span>
+          Mainga <AngolaFlag />
         </span>
         <div className="mt-2"><PulseLine w={140} /></div>
       </div>
@@ -1375,7 +1522,7 @@ function MaingaApp() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button onClick={() => setView("feed")} className="flex items-center gap-2 text-xl font-extrabold tracking-tight" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>
-              Mainga <span style={{ fontSize: "0.85rem" }} aria-hidden="true">🇦🇴</span>
+              Mainga <AngolaFlag height="0.95rem" />
             </button>
           </div>
           <nav className="flex items-center gap-1 overflow-x-auto">
@@ -1390,13 +1537,29 @@ function MaingaApp() {
                 <span>{label}</span>
               </button>
             ))}
-            <button
-              onClick={() => (session ? logout() : setView("entrar"))}
-              className="text-xs px-2 font-semibold"
-              style={{ color: session ? C.faint : C.garnet }}
-            >
-              {session ? t(lang, "nav_logout") : t(lang, "nav_login")}
-            </button>
+            {session ? (
+              <div className="flex items-center gap-2 ml-1">
+                <span
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold uppercase"
+                  style={{ background: C.garnetSoft, color: C.garnet }}
+                  title={session.user?.email || ""}
+                  aria-hidden="true"
+                >
+                  {(session.user?.email || "?").charAt(0)}
+                </span>
+                <button onClick={logout} className="text-xs font-semibold" style={{ color: C.muted }}>
+                  {t(lang, "nav_logout")}
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => { setAuthReason(""); setView("entrar"); }}
+                className="ml-1 px-3.5 py-1.5 rounded-full text-sm font-bold whitespace-nowrap"
+                style={{ background: view === "entrar" ? C.garnet : "transparent", color: view === "entrar" ? "#fff" : C.garnet, border: `1.5px solid ${C.garnet}` }}
+              >
+                {t(lang, "nav_login")}
+              </button>
+            )}
             <div className="flex items-center gap-0.5 ml-1 pl-2" style={{ borderLeft: `1px solid ${C.line}` }}>
               <button
                 onClick={() => setLang("pt")}
@@ -1442,11 +1605,17 @@ function MaingaApp() {
                 goDoar={() => { chooseRole("doador"); }}
                 goProcurar={() => setView("procurar")}
                 goInstituicao={() => setView("instituicao")}
+                loading={loading}
+                myName={myDonor?.name}
+                lastUpdated={lastUpdated}
+                refreshing={refreshing}
+                onRefresh={refreshFeed}
+                installSlot={showInstall ? <InstallCard canPrompt={!!installEvent} isIOS={isIOS} onInstall={doInstall} onDismiss={dismissInstall} /> : null}
                 lang={lang}
               />
             )}
-            {view === "procurar" && <Procurar donors={donors} onReveal={revealContact} lang={lang} />}
-            {view === "entrar" && renderAuthForm("Entre com o seu email para continuar.")}
+            {view === "procurar" && <Procurar donors={donors} requests={requests} onReveal={revealContact} loggedIn={!!session} lang={lang} />}
+            {view === "entrar" && renderAuthForm(authReason || "Entre com o seu email para continuar.")}
             {view === "redefinir" && (
               session
                 ? <ResetPassword onSave={saveNewPassword} />
@@ -1459,7 +1628,7 @@ function MaingaApp() {
             )}
             {view === "registar" && (
               session
-                ? <Registar onSubmit={addDonor} existing={myDonor} onDelete={deleteDonor} onEnablePush={enablePushNotifications} onGoFeed={() => setView("feed")} showToast={showToast} institutions={institutionsPublic} />
+                ? <Registar onSubmit={addDonor} existing={myDonor} onDelete={deleteDonor} onEnablePush={enablePushNotifications} onGoFeed={() => setView("feed")} onGoCard={() => { setView("feed"); setTimeout(() => document.getElementById("cartao")?.scrollIntoView({ behavior: "smooth" }), 250); }} showToast={showToast} institutions={institutionsPublic} />
                 : renderAuthForm("Entre com o seu email para se registar como doador.")
             )}
             {view === "publicar" && (
@@ -1488,31 +1657,46 @@ function MaingaApp() {
         )}
       </main>
 
-      <footer className="max-w-5xl mx-auto px-4 sm:px-6 py-10 text-xs" style={{ color: C.faint }}>
-        {t(lang, "footer_text")}
-        <div className="mt-3 flex items-center gap-3 flex-wrap font-mono" style={{ color: C.line }}>
-          <button onClick={() => setView("sobre")} style={{ color: C.line }} className="underline">
-            {t(lang, "footer_about")}
-          </button>
-          <button onClick={() => setView("privacidade")} style={{ color: C.line }} className="underline">
-            {t(lang, "footer_privacy")}
-          </button>
-          <button onClick={() => setView("termos")} style={{ color: C.line }} className="underline">
-            {t(lang, "footer_terms")}
-          </button>
-          {session && isAdmin && (
-            <button onClick={() => setView("admin")} style={{ color: C.line }} className="underline">
-              {t(lang, "footer_admin")}
-            </button>
-          )}
-          <button onClick={() => setView("instituicao")} style={{ color: C.line }} className="underline">
-            para instituições
-          </button>
-          <button onClick={() => setShowIntro(true)} style={{ color: C.line }} className="underline">
-            a nossa história
-          </button>
+      <footer className="max-w-5xl mx-auto px-4 sm:px-6 pt-10 pb-28 sm:pb-12 text-xs" style={{ color: C.faint, borderTop: `1px solid ${C.line}` }}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-8 mb-8">
+          <div className="col-span-2 sm:col-span-1">
+            <div className="flex items-center gap-2 text-lg font-extrabold mb-2" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>
+              Mainga <AngolaFlag height="0.9rem" />
+            </div>
+            <p style={{ color: C.muted }}>Ligamos quem precisa de sangue a quem pode doar. Gratuito, sempre.</p>
+          </div>
+          <div>
+            <div className="font-bold uppercase tracking-wide mb-2" style={{ color: C.paper, fontFamily: "'JetBrains Mono', monospace" }}>Plataforma</div>
+            <button onClick={() => setView("procurar")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Procurar doadores</button>
+            <button onClick={() => chooseRole("pesquisador")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Pedir sangue</button>
+            <button onClick={() => chooseRole("doador")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Ser doador</button>
+            <button onClick={() => setView("instituicao")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Para instituições</button>
+          </div>
+          <div>
+            <div className="font-bold uppercase tracking-wide mb-2" style={{ color: C.paper, fontFamily: "'JetBrains Mono', monospace" }}>Mainga</div>
+            <button onClick={() => setView("sobre")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_about")}</button>
+            <button onClick={() => setShowIntro(true)} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>A nossa história</button>
+            <button onClick={() => { setView("feed"); setTimeout(() => document.getElementById("faq")?.scrollIntoView({ behavior: "smooth" }), 150); }} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Dúvidas frequentes</button>
+            <button onClick={() => setView("privacidade")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_privacy")}</button>
+            <button onClick={() => setView("termos")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_terms")}</button>
+            {session && isAdmin && (
+              <button onClick={() => setView("admin")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_admin")}</button>
+            )}
+          </div>
         </div>
+        <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 16 }}>{t(lang, "footer_text")}</div>
       </footer>
+
+      {!showIntro && !["publicar", "entrar", "admin"].includes(view) && (
+        <button
+          onClick={() => { buzz(); chooseRole("pesquisador"); }}
+          className="fixed right-4 bottom-20 sm:bottom-6 z-30 inline-flex items-center gap-2 pl-4 pr-5 py-3 rounded-full font-bold text-sm transition-transform active:scale-95 hover:scale-[1.03]"
+          style={{ background: C.garnet, color: "#fff", boxShadow: "0 6px 22px rgba(198,41,61,0.55)" }}
+          aria-label="Preciso de sangue: publicar um pedido urgente"
+        >
+          <Siren size={18} /> Preciso de sangue
+        </button>
+      )}
 
       <nav
         className="sm:hidden fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 backdrop-blur"
@@ -1644,7 +1828,7 @@ function StoryIntro({ lang, onDone, canSkip }) {
               {story.kicker}
             </span>
             <span className="text-3xl font-extrabold tracking-tight" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>
-              Mainga <span style={{ fontSize: "0.7em" }} aria-hidden="true">🇦🇴</span>
+              Mainga <AngolaFlag />
             </span>
             <div className="flex justify-center mt-3"><PulseLine w={120} /></div>
           </div>
@@ -1704,17 +1888,17 @@ function StoryIntro({ lang, onDone, canSkip }) {
 
 /* ---------- FEED ---------- */
 const HERO_PHOTOS = [
-  { url: "https://images.unsplash.com/photo-1514416205405-075ab2f15964?w=1200&q=80&auto=format&fit=crop", caption: "Cuidado médico, todos os dias" },
-  { url: "https://images.unsplash.com/photo-1536064479547-7ee40b74b807?w=1200&q=80&auto=format&fit=crop", caption: "Cada doação começa com uma decisão simples" },
-  { url: "https://images.unsplash.com/photo-1678695972687-033fa0bdbac9?w=1200&q=80&auto=format&fit=crop", caption: "Profissionais de saúde ao seu lado" },
-  { url: "https://images.unsplash.com/photo-1605602517387-ec78b947335e?w=1200&q=80&auto=format&fit=crop", caption: "Um gesto que liga pessoas" },
-  { url: "https://images.unsplash.com/photo-1590611936760-eeb9bc598548?w=1200&q=80&auto=format&fit=crop", caption: "O momento da doação" },
-  { url: "https://images.unsplash.com/photo-1691139601099-932c01ec198b?w=1200&q=80&auto=format&fit=crop", caption: "Uma equipa pronta para ajudar" },
-  { url: "https://images.unsplash.com/photo-1676286051346-ce6773753c72?w=1200&q=80&auto=format&fit=crop", caption: "Cuidado que começa desde cedo" },
-  { url: "https://images.unsplash.com/photo-1643297654416-05795d62e39c?w=1200&q=80&auto=format&fit=crop", caption: "Dedicados à sua saúde" },
-  { url: "https://images.unsplash.com/photo-1666887360921-85952a86894f?w=1200&q=80&auto=format&fit=crop", caption: "Ao seu lado, sempre" },
-  { url: "https://images.unsplash.com/photo-1672655412906-8e10ba6ee373?w=1200&q=80&auto=format&fit=crop", caption: "Compromisso com quem cuida" },
-  { url: "https://images.unsplash.com/photo-1576669801945-7a346954da5a?w=1200&q=80&auto=format&fit=crop", caption: "Uma conversa, uma vida ajudada" },
+  { url: "https://images.unsplash.com/photo-1514416205405-075ab2f15964?w=900&q=70&auto=format&fit=crop", caption: "Cuidado médico, todos os dias" },
+  { url: "https://images.unsplash.com/photo-1536064479547-7ee40b74b807?w=900&q=70&auto=format&fit=crop", caption: "Cada doação começa com uma decisão simples" },
+  { url: "https://images.unsplash.com/photo-1678695972687-033fa0bdbac9?w=900&q=70&auto=format&fit=crop", caption: "Profissionais de saúde ao seu lado" },
+  { url: "https://images.unsplash.com/photo-1605602517387-ec78b947335e?w=900&q=70&auto=format&fit=crop", caption: "Um gesto que liga pessoas" },
+  { url: "https://images.unsplash.com/photo-1590611936760-eeb9bc598548?w=900&q=70&auto=format&fit=crop", caption: "O momento da doação" },
+  { url: "https://images.unsplash.com/photo-1691139601099-932c01ec198b?w=900&q=70&auto=format&fit=crop", caption: "Uma equipa pronta para ajudar" },
+  { url: "https://images.unsplash.com/photo-1676286051346-ce6773753c72?w=900&q=70&auto=format&fit=crop", caption: "Cuidado que começa desde cedo" },
+  { url: "https://images.unsplash.com/photo-1643297654416-05795d62e39c?w=900&q=70&auto=format&fit=crop", caption: "Dedicados à sua saúde" },
+  { url: "https://images.unsplash.com/photo-1666887360921-85952a86894f?w=900&q=70&auto=format&fit=crop", caption: "Ao seu lado, sempre" },
+  { url: "https://images.unsplash.com/photo-1672655412906-8e10ba6ee373?w=900&q=70&auto=format&fit=crop", caption: "Compromisso com quem cuida" },
+  { url: "https://images.unsplash.com/photo-1576669801945-7a346954da5a?w=900&q=70&auto=format&fit=crop", caption: "Uma conversa, uma vida ajudada" },
 ];
 
 function VerifiedSeal({ name, compact }) {
@@ -1815,6 +1999,372 @@ function SectionTitle({ kicker, title, children }) {
   );
 }
 
+const ELIGIBILITY_QUESTIONS = [
+  { q: "Tem entre 18 e 69 anos?", ok: true, note: "Em Angola só se doa sangue entre os 18 e os 69 anos." },
+  { q: "Pesa pelo menos 50 kg?", ok: true, note: "Abaixo de um peso mínimo a doação pode fazer mal. A equipa de saúde confirma com uma pesagem." },
+  { q: "Sente-se bem hoje, sem febre, gripe ou infeção?", ok: true, note: "Se está doente, espere até estar totalmente recuperado." },
+  { q: "Comeu e dormiu bem nas últimas horas?", ok: true, note: "Coma algo leve e beba água antes de doar, e descanse bem. Não é razão para nunca doar, só para adiar para hoje não." },
+  { q: "Doou sangue nos últimos 3 meses (homens) ou 4 meses (mulheres)?", ok: false, note: "É preciso respeitar o intervalo entre doações para o seu corpo recuperar." },
+  { q: "Fez tatuagem, piercing ou acupunctura nos últimos 6 meses?", ok: false, note: "Costuma ser preciso esperar alguns meses. A equipa de saúde diz-lhe quanto." },
+  { q: "Está grávida, a amamentar, ou a tomar antibióticos neste momento?", ok: false, note: "Nestes casos deve esperar. Fale com a equipa de saúde." },
+];
+
+function EligibilityCheck({ onRegister }) {
+  const [i, setI] = useState(0);
+  const [answers, setAnswers] = useState([]);
+  const total = ELIGIBILITY_QUESTIONS.length;
+  const done = i >= total;
+  const answer = (yes) => { buzz(); setAnswers((a) => [...a, yes]); setI((n) => n + 1); };
+  const back = () => { setAnswers((a) => a.slice(0, -1)); setI((n) => Math.max(0, n - 1)); };
+  const reset = () => { setAnswers([]); setI(0); };
+  const flagged = ELIGIBILITY_QUESTIONS.filter((item, idx) => answers[idx] !== undefined && answers[idx] !== item.ok);
+
+  return (
+    <div className="rounded-2xl p-5 sm:p-6" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      {!done ? (
+        <div key={i} className="fadeUp">
+          <div className="flex items-center justify-between text-xs mb-2" style={{ color: C.muted }}>
+            <span className="font-semibold" style={{ color: C.paper }}>Pergunta {i + 1} de {total}</span>
+            {i > 0 && <button onClick={back} className="underline">Voltar</button>}
+          </div>
+          <div className="flex gap-1.5 mb-5">
+            {ELIGIBILITY_QUESTIONS.map((_, idx) => (
+              <div key={idx} className="h-1.5 flex-1 rounded-full" style={{ background: idx <= i ? C.garnet : C.line, transition: "background .3s" }} />
+            ))}
+          </div>
+          <p className="text-lg font-bold mb-5" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{ELIGIBILITY_QUESTIONS[i].q}</p>
+          <div className="grid grid-cols-2 gap-3">
+            <button onClick={() => answer(true)} className="py-3.5 rounded-xl font-bold text-base active:scale-[0.97] transition-transform" style={{ background: C.surfaceRaised, border: `1.5px solid ${C.line}`, color: C.paper }}>Sim</button>
+            <button onClick={() => answer(false)} className="py-3.5 rounded-xl font-bold text-base active:scale-[0.97] transition-transform" style={{ background: C.surfaceRaised, border: `1.5px solid ${C.line}`, color: C.paper }}>Não</button>
+          </div>
+        </div>
+      ) : flagged.length === 0 ? (
+        <div className="fadeUp text-center py-2">
+          <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-3" style={{ background: C.greenSoft, border: `1px solid ${C.green}` }}>
+            <Check size={30} color={C.green} />
+          </div>
+          <p className="text-xl font-extrabold mb-1" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Parece que pode doar.</p>
+          <p className="text-sm mb-5" style={{ color: C.muted }}>
+            Uma doação pode ajudar até 3 pessoas. A equipa de saúde faz uma triagem rápida no local e confirma.
+          </p>
+          <div className="flex gap-2 justify-center flex-wrap">
+            <Btn icon={Droplet} onClick={onRegister}>Registar-me como doador</Btn>
+            <Btn variant="ghost" onClick={reset}>Refazer</Btn>
+          </div>
+        </div>
+      ) : (
+        <div className="fadeUp">
+          <p className="text-xl font-extrabold mb-1" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Hoje talvez não seja o dia.</p>
+          <p className="text-sm mb-4" style={{ color: C.muted }}>Isto não é para sempre: veja o que convém esperar ou confirmar.</p>
+          <ul className="space-y-2.5 mb-5">
+            {flagged.map((f) => (
+              <li key={f.q} className="rounded-xl p-3 text-sm" style={{ background: C.goldSoft, color: C.paper }}>
+                <div className="font-semibold mb-0.5" style={{ color: C.gold }}>{f.q}</div>
+                <div className="text-xs" style={{ color: C.muted }}>{f.note}</div>
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-2 flex-wrap">
+            <Btn variant="ghost" onClick={reset}>Refazer</Btn>
+            <Btn icon={Droplet} onClick={onRegister}>Registar-me para mais tarde</Btn>
+          </div>
+        </div>
+      )}
+      <p className="text-[11px] mt-4" style={{ color: C.faint }}>Guia rápido, não substitui a avaliação da equipa de saúde, que decide sempre.</p>
+    </div>
+  );
+}
+
+/* ---------- CARTÃO DE DOADOR (imagem para partilhar) ---------- */
+function roundRectPath(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+function drawDonorCard(canvas, { name, type, mode, flag }) {
+  const W = 1080, H = 1350;
+  canvas.width = W;
+  canvas.height = H;
+  const g = canvas.getContext("2d");
+  const DISPLAY = "'Bricolage Grotesque', 'Inter', sans-serif";
+
+  const bg = g.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#2A1210");
+  bg.addColorStop(1, "#14100D");
+  g.fillStyle = bg;
+  g.fillRect(0, 0, W, H);
+
+  const glow = g.createRadialGradient(W / 2, 600, 40, W / 2, 600, 640);
+  glow.addColorStop(0, "rgba(198,41,61,0.50)");
+  glow.addColorStop(1, "rgba(198,41,61,0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, W, H);
+
+  roundRectPath(g, 40, 40, W - 80, H - 80, 36);
+  g.strokeStyle = "rgba(245,237,228,0.18)";
+  g.lineWidth = 3;
+  g.stroke();
+
+  // topo: nome da plataforma + bandeira
+  g.textBaseline = "alphabetic";
+  g.textAlign = "left";
+  g.font = `800 66px ${DISPLAY}`;
+  g.fillStyle = C.garnet;
+  const wordW = g.measureText("Mainga").width;
+  const startX = (W - (wordW + 24 + 96)) / 2;
+  g.fillText("Mainga", startX, 150);
+  if (flag) {
+    g.save();
+    roundRectPath(g, startX + wordW + 24, 100, 96, 64, 8);
+    g.clip();
+    g.drawImage(flag, startX + wordW + 24, 100, 96, 64);
+    g.restore();
+  }
+
+  g.textAlign = "center";
+  g.fillStyle = C.gold;
+  g.font = `700 34px ${DISPLAY}`;
+  try { g.letterSpacing = "5px"; } catch { /* sem problema */ }
+  g.fillText(mode === "doei" ? "ACABEI DE DOAR SANGUE" : "DOADOR DE SANGUE VOLUNTÁRIO", W / 2, 262);
+  try { g.letterSpacing = "0px"; } catch { /* sem problema */ }
+
+  // círculo do grupo sanguíneo
+  const cx = W / 2, cy = 590;
+  g.beginPath();
+  g.arc(cx, cy, 262, 0, Math.PI * 2);
+  g.strokeStyle = "rgba(198,41,61,0.35)";
+  g.lineWidth = 6;
+  g.stroke();
+  const disc = g.createRadialGradient(cx - 70, cy - 90, 20, cx, cy, 235);
+  disc.addColorStop(0, "#E04A5C");
+  disc.addColorStop(1, "#8F1F2C");
+  g.beginPath();
+  g.arc(cx, cy, 235, 0, Math.PI * 2);
+  g.fillStyle = disc;
+  g.fill();
+  g.fillStyle = "#fff";
+  g.font = `800 220px ${DISPLAY}`;
+  g.fillText(type || "O+", cx, cy + 76);
+
+  // nome, a caber na largura
+  const shown = (name || "O seu nome").trim().toUpperCase();
+  let size = 100;
+  g.fillStyle = C.paper;
+  do {
+    g.font = `800 ${size}px ${DISPLAY}`;
+    size -= 4;
+  } while (g.measureText(shown).width > 860 && size > 36);
+  g.fillText(shown, W / 2, 980);
+
+  g.fillStyle = "rgba(245,237,228,0.82)";
+  g.font = `500 38px ${DISPLAY}`;
+  g.fillText(mode === "doei" ? "Fiz a minha parte. E tu?" : "Uma doação pode ajudar até 3 pessoas.", W / 2, 1056);
+
+  // linha de pulso
+  g.beginPath();
+  g.moveTo(W / 2 - 190, 1128);
+  g.lineTo(W / 2 - 40, 1128);
+  g.lineTo(W / 2 - 10, 1098);
+  g.lineTo(W / 2 + 20, 1158);
+  g.lineTo(W / 2 + 50, 1128);
+  g.lineTo(W / 2 + 190, 1128);
+  g.strokeStyle = C.garnet;
+  g.lineWidth = 6;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.stroke();
+
+  g.fillStyle = C.gold;
+  g.font = `700 42px ${DISPLAY}`;
+  g.fillText("Junte-se: doarmainga.com", W / 2, 1245);
+}
+
+function DonorCardMaker({ defaultName = "", defaultType = null }) {
+  const canvasRef = useRef(null);
+  const flagRef = useRef(null);
+  const [name, setName] = useState(defaultName);
+  const [type, setType] = useState(defaultType || "O+");
+  const [mode, setMode] = useState("sou");
+  const [flagReady, setFlagReady] = useState(false);
+
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => { flagRef.current = img; setFlagReady(true); };
+    img.src = "/flag-angola.jpg";
+  }, []);
+
+  useEffect(() => {
+    if (defaultName && !name) setName(defaultName);
+    if (defaultType) setType(defaultType);
+    // só quando o registo muda
+  }, [defaultName, defaultType]);
+
+  useEffect(() => {
+    const draw = () => canvasRef.current && drawDonorCard(canvasRef.current, { name, type, mode, flag: flagRef.current });
+    draw();
+    // redesenha quando o tipo de letra do site acabar de carregar
+    try { document.fonts?.load("800 66px 'Bricolage Grotesque'").then(draw).catch(() => {}); } catch { /* sem problema */ }
+  }, [name, type, mode, flagReady]);
+
+  const toBlob = () => new Promise((resolve) => canvasRef.current.toBlob(resolve, "image/png"));
+  const download = async () => {
+    const blob = await toBlob();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cartao-doador-mainga.png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const share = async () => {
+    buzz();
+    const blob = await toBlob();
+    if (!blob) return;
+    const file = new File([blob], "cartao-doador-mainga.png", { type: "image/png" });
+    const text = mode === "doei"
+      ? `Acabei de doar sangue (${type}). Junte-se à Mainga: ${SITE_URL}`
+      : `Sou doador de sangue ${type}. Junte-se à Mainga: ${SITE_URL}`;
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], text }); return; } catch (err) { if (err?.name === "AbortError") return; }
+    }
+    download();
+  };
+
+  return (
+    <div className="rounded-2xl p-5 sm:p-6 grid md:grid-cols-[minmax(0,320px)_1fr] gap-6 items-start" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      <div className="mx-auto w-full" style={{ maxWidth: 320 }}>
+        <canvas
+          ref={canvasRef}
+          className="w-full rounded-2xl"
+          style={{ aspectRatio: "1080 / 1350", boxShadow: "0 10px 34px rgba(0,0,0,0.55)", background: "#14100D" }}
+          aria-label="Pré-visualização do seu cartão de doador"
+        />
+      </div>
+
+      <div>
+        <Field label="O seu nome no cartão">
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={28} className={inputClass} style={inputStyle} placeholder="Ex: Maria Fernandes" />
+        </Field>
+
+        <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>Grupo sanguíneo</div>
+        <div className="flex gap-2 flex-wrap mb-5">
+          {BLOOD_TYPES.map((bt) => (
+            <button
+              key={bt}
+              onClick={() => setType(bt)}
+              aria-pressed={type === bt}
+              className="px-3.5 h-10 rounded-full text-sm font-bold"
+              style={{ fontFamily: "'JetBrains Mono', monospace", background: type === bt ? C.garnet : C.surfaceRaised, color: type === bt ? "#fff" : C.muted, border: `1.5px solid ${type === bt ? C.garnet : C.line}` }}
+            >
+              {bt}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex gap-2 mb-6">
+          {[["sou", "Sou doador"], ["doei", "Acabei de doar"]].map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setMode(id)}
+              aria-pressed={mode === id}
+              className="px-4 py-2 rounded-full text-sm font-semibold"
+              style={{ background: mode === id ? C.garnetSoft : "transparent", color: mode === id ? C.garnet : C.muted, border: `1px solid ${mode === id ? C.garnet : C.line}` }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex gap-2 flex-wrap">
+          <Btn icon={Send} onClick={share}>Partilhar</Btn>
+          <Btn variant="ghost" onClick={download}>Descarregar imagem</Btn>
+        </div>
+        <p className="text-xs mt-4" style={{ color: C.faint }}>
+          Cada cartão partilhado no estado do WhatsApp ou nas redes pode convencer mais uma pessoa a doar. O cartão não leva o seu telefone nem a sua localização.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- A VIAGEM DE UMA GOTA ---------- */
+const JOURNEY_STAGES = [
+  { icon: Droplet, title: "A doação", text: "Doa-se cerca de 450 ml, menos de meio litro. A colheita demora 10 a 15 minutos, feita por profissionais, com material novo e esterilizado." },
+  { icon: ShieldCheck, title: "Os testes", text: "Antes de ser usada, cada doação é testada para infeções que podem passar pelo sangue, como VIH, hepatites e sífilis. Se algo não estiver bem, não segue." },
+  { icon: Activity, title: "A separação", text: "O sangue pode ser separado em glóbulos vermelhos, plasma e plaquetas. É assim que uma única doação consegue ajudar até 3 pessoas." },
+  { icon: Clock, title: "O armazenamento", text: "Cada parte guarda-se à temperatura certa. Os glóbulos vermelhos duram até cerca de 6 semanas e as plaquetas apenas alguns dias. Por isso é preciso doar com regularidade." },
+  { icon: Heart, title: "O hospital", text: "Chega a quem precisa: um parto difícil, um acidente, uma criança com anemia grave. Alguém que nunca vai saber o seu nome vai ficar a dever-lhe a vida." },
+];
+
+function DropJourney({ onRegister }) {
+  const [idx, setIdx] = useState(0);
+  const stage = JOURNEY_STAGES[idx];
+  const Icon = stage.icon;
+  const last = idx === JOURNEY_STAGES.length - 1;
+  const pct = (idx / (JOURNEY_STAGES.length - 1)) * 100;
+  const go = (n) => { buzz(); setIdx(Math.max(0, Math.min(JOURNEY_STAGES.length - 1, n))); };
+
+  return (
+    <div className="rounded-2xl p-5 sm:p-6" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      {/* caminho com a gota a andar */}
+      <div className="relative mx-3 mt-2 mb-8" style={{ height: 44 }}>
+        <div className="absolute left-0 right-0 top-1/2 h-1 rounded-full" style={{ background: C.line, transform: "translateY(-50%)" }} />
+        <div className="absolute left-0 top-1/2 h-1 rounded-full" style={{ width: `${pct}%`, background: C.garnet, transform: "translateY(-50%)", transition: "width .6s cubic-bezier(.4,0,.2,1)" }} />
+        {JOURNEY_STAGES.map((st, i) => (
+          <button
+            key={st.title}
+            onClick={() => go(i)}
+            aria-label={st.title}
+            aria-current={i === idx}
+            className="absolute top-1/2 w-4 h-4 rounded-full"
+            style={{ left: `${(i / (JOURNEY_STAGES.length - 1)) * 100}%`, transform: "translate(-50%, -50%)", background: i <= idx ? C.garnet : C.surfaceRaised, border: `2px solid ${i <= idx ? C.garnet : C.line}` }}
+          />
+        ))}
+        <svg
+          viewBox="0 0 24 32"
+          className="absolute"
+          style={{ top: -2, width: 28, height: 37, left: `${pct}%`, transform: "translateX(-50%)", transition: "left .6s cubic-bezier(.4,0,.2,1)", filter: "drop-shadow(0 3px 8px rgba(198,41,61,0.6))" }}
+          aria-hidden="true"
+        >
+          <path d="M12 1C12 1 2 14 2 21a10 10 0 0 0 20 0C22 14 12 1 12 1z" fill={C.garnet} />
+          <path d="M8 19a5 5 0 0 0 4 5" stroke="rgba(255,255,255,0.55)" strokeWidth="2" fill="none" strokeLinecap="round" />
+        </svg>
+      </div>
+
+      <div key={idx} className="fadeUp min-h-[150px]">
+        <div className="flex items-center gap-3 mb-2">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: C.garnetSoft }}>
+            <Icon size={20} color={C.garnet} />
+          </div>
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wide" style={{ color: C.gold, fontFamily: "'JetBrains Mono', monospace" }}>Passo {idx + 1} de {JOURNEY_STAGES.length}</div>
+            <div className="text-xl font-extrabold" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>{stage.title}</div>
+          </div>
+        </div>
+        <p className="text-sm" style={{ color: C.muted }}>{stage.text}</p>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 mt-4">
+        <Btn variant="ghost" onClick={() => go(idx - 1)} disabled={idx === 0}>Anterior</Btn>
+        {last ? (
+          <Btn icon={Droplet} onClick={onRegister}>Quero fazer parte</Btn>
+        ) : (
+          <Btn icon={ArrowRight} onClick={() => go(idx + 1)}>Seguinte</Btn>
+        )}
+      </div>
+      <p className="text-[11px] mt-4" style={{ color: C.faint }}>Descrição geral do percurso do sangue. Os detalhes variam conforme o banco de sangue.</p>
+    </div>
+  );
+}
+
 function CompatibilityGuide() {
   const [mine, setMine] = useState("O+");
   const canGiveTo = BLOOD_TYPES.filter((t) => compatibleDonorTypes(t).includes(mine));
@@ -1884,15 +2434,50 @@ function FaqSection() {
   );
 }
 
-function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedRequesters, institutions = [], onCloseRequest, onReportRequest, goPublicar, goDoar, goProcurar, goInstituicao, lang }) {
+function InstallCard({ canPrompt, isIOS, onInstall, onDismiss }) {
+  return (
+    <div className="relative rounded-2xl p-5 flex items-start gap-4" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      <img src="/icon-192.png" alt="" width={48} height={48} className="rounded-xl shrink-0" style={{ boxShadow: "0 2px 8px rgba(0,0,0,0.5)" }} />
+      <div className="flex-1 min-w-0">
+        <div className="font-bold text-sm mb-0.5" style={{ color: C.paper }}>Tenha a Mainga no telemóvel</div>
+        {canPrompt ? (
+          <>
+            <p className="text-xs mb-3" style={{ color: C.muted }}>Abre num toque, como uma aplicação, e recebe os pedidos mais depressa. Não ocupa quase espaço e não precisa de loja.</p>
+            <Btn icon={ArrowRight} onClick={onInstall}>Instalar</Btn>
+          </>
+        ) : isIOS ? (
+          <p className="text-xs" style={{ color: C.muted }}>
+            No Safari, toque em <strong style={{ color: C.paper }}>Partilhar</strong> (o quadrado com a seta) e depois em <strong style={{ color: C.paper }}>Adicionar ao ecrã principal</strong>.
+          </p>
+        ) : null}
+      </div>
+      <button onClick={onDismiss} aria-label="Fechar" className="absolute top-3 right-3" style={{ color: C.faint }}><X size={16} /></button>
+    </div>
+  );
+}
+
+function SkeletonCard() {
+  return (
+    <div className="rounded-xl p-4 skeleton" style={{ background: C.surface, border: `1px solid ${C.line}`, height: 132 }}>
+      <div className="h-4 w-1/3 rounded mb-3" style={{ background: C.surfaceRaised }} />
+      <div className="h-3 w-2/3 rounded mb-2" style={{ background: C.surfaceRaised }} />
+      <div className="h-3 w-1/2 rounded" style={{ background: C.surfaceRaised }} />
+    </div>
+  );
+}
+
+function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedRequesters, institutions = [], onCloseRequest, onReportRequest, goPublicar, goDoar, goProcurar, goInstituicao, loading, lastUpdated, refreshing, onRefresh, installSlot, myName, lang }) {
+  const nowTick = useNow();
   const [filterProvince, setFilterProvince] = useState("Todas");
   const [onlyVerified, setOnlyVerified] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(false);
   const open = requests.filter((r) => r.status === "aberto" && r.approved);
   const URGENCY_ORDER = { critica: 0, alta: 1, moderada: 2 };
   const isVerified = (r) => !!verifiedRequesters?.[r.requesterUserId];
   const shown = open
     .filter((r) => filterProvince === "Todas" || r.province === filterProvince)
     .filter((r) => !onlyVerified || isVerified(r))
+    .filter((r) => !onlyMine || !myBloodType || compatibleDonorTypes(r.bloodType).includes(myBloodType))
     .sort((a, b) =>
       URGENCY_ORDER[a.urgency] - URGENCY_ORDER[b.urgency] ||
       Number(isVerified(b)) - Number(isVerified(a)) ||
@@ -1924,6 +2509,12 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
           {lang === "en" ? "Pick a province to see who needs help near you." : "Escolha a sua província para ver quem precisa de ajuda perto de si."}
         </SectionTitle>
 
+        <div className="flex items-center justify-between mb-3 text-xs" style={{ color: C.faint }}>
+          <span>Atualizado {timeAgo(lastUpdated || nowTick)}. Atualiza sozinho.</span>
+          <button onClick={onRefresh} disabled={refreshing} className="inline-flex items-center gap-1.5 font-semibold" style={{ color: C.muted }} aria-label="Atualizar pedidos agora">
+            <RefreshCw size={13} style={{ animation: refreshing ? "spin 0.8s linear infinite" : "none" }} /> Atualizar
+          </button>
+        </div>
         <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
           <div className="flex items-center gap-2 flex-wrap">
             <select
@@ -1950,6 +2541,16 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
             >
               <ShieldCheck size={15} /> Só verificados{verifiedCount > 0 ? ` (${verifiedCount})` : ""}
             </button>
+            {myBloodType && (
+              <button
+                onClick={() => setOnlyMine((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-sm font-semibold"
+                style={{ background: onlyMine ? C.garnetSoft : "transparent", color: onlyMine ? C.garnet : C.muted, border: `1px solid ${onlyMine ? C.garnet : C.line}` }}
+                aria-pressed={onlyMine}
+              >
+                <Droplet size={14} /> Posso ajudar ({myBloodType})
+              </button>
+            )}
           </div>
           <Btn variant="gold" icon={Radio} onClick={goPublicar}>
             Publicar pedido urgente
@@ -1963,7 +2564,11 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
           </div>
         )}
 
-        {shown.length === 0 ? (
+        {loading && open.length === 0 ? (
+          <div className="space-y-3" aria-busy="true" aria-label="A carregar pedidos">
+            <SkeletonCard /><SkeletonCard /><SkeletonCard />
+          </div>
+        ) : shown.length === 0 ? (
           <div
             className="text-center py-12 px-5 rounded-xl"
             style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted }}
@@ -2067,6 +2672,27 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
         </div>
       </section>
 
+      <section id="posso-doar" className="mb-14 scroll-mt-20">
+        <SectionTitle kicker={lang === "en" ? "Quick check" : "Teste rápido"} title={lang === "en" ? "Can I donate today?" : "Posso doar sangue hoje?"}>
+          Responda a 7 perguntas rápidas e saiba.
+        </SectionTitle>
+        <EligibilityCheck onRegister={goDoar} />
+      </section>
+
+      <section id="viagem" className="mb-14 scroll-mt-20">
+        <SectionTitle kicker="Para onde vai o seu sangue" title="A viagem de uma gota">
+          Do braço de quem doa até quem precisa. Toque nos passos para ver.
+        </SectionTitle>
+        <DropJourney onRegister={goDoar} />
+      </section>
+
+      <section id="cartao" className="mb-14 scroll-mt-20">
+        <SectionTitle kicker="Partilhe" title="O seu cartão de doador">
+          Crie o seu cartão, veja-o a mudar ao vivo e partilhe no WhatsApp para desafiar os amigos.
+        </SectionTitle>
+        <DonorCardMaker defaultName={myName ? myName.split(" ").slice(0, 2).join(" ") : ""} defaultType={myBloodType} />
+      </section>
+
       {/* compatibilidade e dúvidas */}
       <section className="mb-14">
         <SectionTitle kicker={lang === "en" ? "Good to know" : "Bom saber"} title={lang === "en" ? "Who can give to whom?" : "Quem pode doar a quem?"} />
@@ -2077,6 +2703,8 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
         <SectionTitle kicker={lang === "en" ? "Questions" : "Dúvidas frequentes"} title={lang === "en" ? "Everything you wanted to ask" : "Tudo o que gostava de perguntar"} />
         <FaqSection />
       </section>
+
+      {installSlot && <section className="mb-14">{installSlot}</section>}
 
       {/* convite final */}
       <section className="relative rounded-2xl overflow-hidden text-center" style={{ border: `1px solid ${C.line}` }}>
@@ -2097,6 +2725,7 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
 }
 
 function StatCard({ label, value, tone, pulse }) {
+  const shownValue = useCountUp(value);
   const colors = { garnet: C.garnet, green: C.green, gold: C.gold };
   return (
     <div className="rounded-xl p-4 relative overflow-hidden" style={{ background: C.surface, boxShadow: "0 2px 10px rgba(0,0,0,0.35)", border: `1px solid ${pulse ? C.gold : C.line}` }}>
@@ -2110,7 +2739,7 @@ function StatCard({ label, value, tone, pulse }) {
         className="text-2xl font-extrabold"
         style={{ color: colors[tone], fontFamily: "'JetBrains Mono', monospace" }}
       >
-        {value}
+        {shownValue}
       </div>
       <div className="text-xs mt-0.5" style={{ color: C.muted }}>{label}</div>
     </div>
@@ -2735,7 +3364,7 @@ const MUNICIPIOS_BY_PROVINCE = {
   "Zaire": ["Cuimba", "Mabanza Congo", "Mbanza Kongo", "Nezeto", "Nzeto", "Nóqui", "Soio", "Soyo", "Tomboco"],
 };
 
-function AngolaMap({ selected, onSelect, donors }) {
+function AngolaMap({ selected, onSelect, donors, requests = [] }) {
   const mapEl = useRef(null);
   const mapObj = useRef(null);
   const markers = useRef([]);
@@ -2768,22 +3397,24 @@ function AngolaMap({ selected, onSelect, donors }) {
     Object.entries(PROVINCE_COORDS).forEach(([prov, coords]) => {
       const count = donors.filter((d) => d.province === prov && d.available).length;
       const isSelected = selected === prov;
-      const size = count > 0 || isSelected ? 30 : 12;
+      const openHere = requests.filter((r) => r.province === prov && r.status === "aberto" && r.approved);
+      const alert = openHere.length > 0;
+      const size = count > 0 || isSelected || alert ? 30 : 12;
       const icon = L.divIcon({
         className: "pm-wrap",
-        html: `<div class="pm ${count > 0 ? "pm-on" : "pm-off"} ${isSelected ? "pm-sel" : ""}">${count > 0 ? (count > 99 ? "99+" : count) : ""}</div>`,
+        html: `<div class="pm ${count > 0 ? "pm-on" : "pm-off"} ${isSelected ? "pm-sel" : ""} ${alert ? "pm-alert" : ""}">${count > 0 ? (count > 99 ? "99+" : count) : alert ? "!" : ""}</div>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
       });
       const marker = L.marker(coords, { icon, zIndexOffset: isSelected ? 1000 : count > 0 ? 100 : 0, keyboard: false }).addTo(map);
       marker.bindTooltip(
-        `<strong>${prov}</strong><br/>${count > 0 ? `${count} doador${count > 1 ? "es" : ""} disponíve${count > 1 ? "is" : "l"}` : "Ainda sem doadores"}`,
+        `<strong>${prov}</strong><br/>${count > 0 ? `${count} doador${count > 1 ? "es" : ""} disponíve${count > 1 ? "is" : "l"}` : "Ainda sem doadores"}${alert ? `<br/><span style="color:${C.garnet}">🚨 ${openHere.length} pedido${openHere.length > 1 ? "s" : ""} em aberto</span>` : ""}`,
         { direction: "top", offset: [0, -size / 2], opacity: 1, className: "mainga-tip" }
       );
       marker.on("click", () => onSelect(isSelected ? "Todas" : prov));
       markers.current.push(marker);
     });
-  }, [selected, donors]);
+  }, [selected, donors, requests]);
 
   // aproxima da província escolhida, ou volta a mostrar Angola inteira
   useEffect(() => {
@@ -2878,6 +3509,10 @@ function AngolaMap({ selected, onSelect, donors }) {
           Doadores disponíveis
         </span>
         <span className="flex items-center gap-2">
+          <span className="inline-block rounded-full" style={{ width: 16, height: 16, border: `2px solid ${C.garnet}` }} />
+          Pedido em aberto
+        </span>
+        <span className="flex items-center gap-2">
           <span className="inline-block rounded-full" style={{ width: 9, height: 9, background: "#6b6b6b", marginLeft: 3, marginRight: 1 }} />
           Sem doadores ainda
         </span>
@@ -2890,7 +3525,7 @@ function AngolaMap({ selected, onSelect, donors }) {
   );
 }
 
-function Procurar({ donors, onReveal, lang }) {
+function Procurar({ donors, requests = [], onReveal, loggedIn, lang }) {
   const [type, setType] = useState("Todos");
   const [province, setProvince] = useState("Todas");
   const [revealed, setRevealed] = useState({});
@@ -2940,7 +3575,7 @@ function Procurar({ donors, onReveal, lang }) {
         </div>
       </div>
 
-      <AngolaMap selected={province} onSelect={setProvince} donors={donors} />
+      <AngolaMap selected={province} onSelect={setProvince} donors={donors} requests={requests} />
 
       {/* grupo sanguíneo: botões em vez de lista, mais rápido de tocar */}
       <div className="mb-3">
@@ -2980,6 +3615,13 @@ function Procurar({ donors, onReveal, lang }) {
           {type !== "Todos" ? ` · ${type}` : ""}{province !== "Todas" ? ` · ${province}` : ""}
         </div>
       </div>
+
+      {!loggedIn && results.length > 0 && (
+        <div className="mb-4 rounded-xl px-4 py-3 text-xs flex items-center gap-2.5" style={{ background: C.goldSoft, color: C.gold }}>
+          <Lock size={14} className="shrink-0" />
+          Para proteger os doadores, o contacto só aparece a quem tem conta. É grátis e leva um minuto.
+        </div>
+      )}
 
       {results.length === 0 ? (
         <div className="text-center py-14 px-5 rounded-2xl" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted }}>
@@ -3049,7 +3691,7 @@ function Procurar({ donors, onReveal, lang }) {
 }
 
 /* ---------- REGISTAR ---------- */
-function Registar({ onSubmit, existing, onDelete, onEnablePush, onGoFeed, showToast, institutions }) {
+function Registar({ onSubmit, existing, onDelete, onEnablePush, onGoFeed, onGoCard, showToast, institutions }) {
   const [justRegistered, setJustRegistered] = useState(false);
   const [name, setName] = useState("");
   const [age, setAge] = useState("");
@@ -3165,6 +3807,7 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, onGoFeed, showTo
             </div>
           </div>
         )}
+        <DropBurst />
         <div className="fadeUp max-w-md mx-auto py-8">
           <div className="text-center mb-7">
             <div className="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4" style={{ background: C.garnetSoft, boxShadow: `0 0 0 8px ${C.garnetSoft}` }}>
@@ -3208,6 +3851,7 @@ function Registar({ onSubmit, existing, onDelete, onEnablePush, onGoFeed, showTo
               <Btn full variant="gold" icon={Bell} onClick={onEnablePush}>Avisar-me no telemóvel quando houver um pedido</Btn>
             )}
             <Btn full icon={Send} onClick={() => shareRequest(inviteText)}>Convidar amigos pelo WhatsApp</Btn>
+            <Btn full variant="subtle" icon={Heart} onClick={() => { setJustRegistered(false); onGoCard?.(); }}>Criar o meu cartão de doador</Btn>
             <p className="text-xs text-center" style={{ color: C.faint }}>Quanto mais pessoas registadas, mais depressa um pedido encontra um doador.</p>
             <Btn full variant="ghost" icon={ArrowRight} onClick={() => { setJustRegistered(false); onGoFeed?.(); }}>Ver pedidos urgentes</Btn>
           </div>
@@ -3606,6 +4250,7 @@ function Publicar({ donors, onSubmit, onDone, showToast, verifiedName, onGoInsti
     const shareText = buildShareText(posted, verifiedName);
     return (
       <div className="fadeUp max-w-lg mx-auto text-center py-10">
+        <DropBurst />
         <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4" style={{ background: C.garnetSoft }}>
           <Siren size={26} color={C.garnet} />
         </div>
@@ -3630,30 +4275,29 @@ function Publicar({ donors, onSubmit, onDone, showToast, verifiedName, onGoInsti
 
         <div className="text-left rounded-xl p-4 mb-6" style={{ background: C.surface, boxShadow: "0 2px 10px rgba(0,0,0,0.35)", border: `1px solid ${C.line}` }}>
           <div className="flex items-center gap-2 mb-2" style={{ color: C.gold }}>
-            <Send size={14} />
+            <Users size={14} />
             <span className="text-xs font-bold uppercase tracking-wide" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-              Notificações simuladas
+              Doadores compatíveis em {posted.province}
             </span>
           </div>
           {matches.length === 0 ? (
             <p className="text-xs" style={{ color: C.muted }}>
-              Ainda não há doadores registados com este perfil nesta província. Partilha o pedido para alcançar mais gente.
+              Ainda não há doadores registados com este perfil nesta província. Partilhe o pedido no WhatsApp para alcançar mais gente.
             </p>
           ) : (
-            <ul className="space-y-1.5">
-              {matches.slice(0, 5).map((d) => (
-                <li key={d.id} className="text-xs flex items-center gap-1.5" style={{ color: C.muted }}>
-                  <Radio size={11} color={C.gold} /> SMS + WhatsApp para {d.name} ({d.bloodType}, {d.city})
-                </li>
-              ))}
-              {matches.length > 5 && (
-                <li className="text-xs" style={{ color: C.faint }}>+ {matches.length - 5} outros doadores</li>
-              )}
-            </ul>
+            <>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {Object.entries(matches.reduce((acc, d) => ({ ...acc, [d.bloodType]: (acc[d.bloodType] || 0) + 1 }), {})).sort().map(([type, n]) => (
+                  <span key={type} className="text-xs px-2.5 py-1 rounded-full font-semibold" style={{ background: C.garnetSoft, color: C.garnet, fontFamily: "'JetBrains Mono', monospace" }}>
+                    {type} × {n}
+                  </span>
+                ))}
+              </div>
+              <p className="text-xs" style={{ color: C.muted }}>
+                Estes doadores veem o seu pedido quando abrem a Mainga. Para chegar mais depressa, partilhe-o no WhatsApp.
+              </p>
+            </>
           )}
-          <p className="text-[11px] mt-3" style={{ color: C.faint }}>
-            Envio real por SMS/WhatsApp requer ligação a um serviço externo (ex: Africa's Talking, WhatsApp Business API), ainda não activado neste protótipo.
-          </p>
         </div>
 
         <div className="flex gap-2">
