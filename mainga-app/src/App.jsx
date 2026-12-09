@@ -357,6 +357,10 @@ const api = {
 };
 
 /* ---------- tiny UI atoms ---------- */
+function BrandLogo({ size = 32, style }) {
+  return <img src="/logo-mainga.png" alt="" aria-hidden="true" height={size} style={{ height: size, width: "auto", display: "block", ...style }} />;
+}
+
 function PulseLine({ w = 100, color = C.garnet, animate = true }) {
   return (
     <svg width={w} height="18" viewBox="0 0 100 18" fill="none" style={{ display: "block" }}>
@@ -1374,6 +1378,7 @@ function MaingaApp() {
             <img src={HERO_PHOTOS[0].url} alt="" className="absolute inset-0 w-full h-full object-cover" style={{ filter: "blur(3px) brightness(0.55)" }} />
             <div className="absolute inset-0" style={{ background: "linear-gradient(to bottom, rgba(20,16,13,0.25), rgba(20,16,13,0.96))" }} />
             <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <BrandLogo size={72} style={{ margin: "0 auto 8px" }} />
               <span className="text-2xl font-extrabold tracking-tight" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.paper }}>
                 Mainga <AngolaFlag />
               </span>
@@ -1500,6 +1505,7 @@ function MaingaApp() {
           transition: "opacity 0.6s ease",
         }}
       >
+        <BrandLogo size={96} style={{ marginBottom: 12 }} />
         <span
           className="text-3xl font-extrabold tracking-tight mb-3"
           style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}
@@ -1522,7 +1528,7 @@ function MaingaApp() {
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button onClick={() => setView("feed")} className="flex items-center gap-2 text-xl font-extrabold tracking-tight" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>
-              Mainga <AngolaFlag height="0.95rem" />
+              <BrandLogo size={34} />Mainga <AngolaFlag height="0.95rem" />
             </button>
           </div>
           <nav className="flex items-center gap-1 overflow-x-auto">
@@ -1661,7 +1667,7 @@ function MaingaApp() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-8 mb-8">
           <div className="col-span-2 sm:col-span-1">
             <div className="flex items-center gap-2 text-lg font-extrabold mb-2" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>
-              Mainga <AngolaFlag height="0.9rem" />
+              <BrandLogo size={30} />Mainga <AngolaFlag height="0.9rem" />
             </div>
             <p style={{ color: C.muted }}>Ligamos quem precisa de sangue a quem pode doar. Gratuito, sempre.</p>
           </div>
@@ -1677,6 +1683,8 @@ function MaingaApp() {
             <button onClick={() => setView("sobre")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_about")}</button>
             <button onClick={() => setShowIntro(true)} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>A nossa história</button>
             <button onClick={() => { setView("feed"); setTimeout(() => document.getElementById("faq")?.scrollIntoView({ behavior: "smooth" }), 150); }} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Dúvidas frequentes</button>
+            <a href="https://wa.me/244950883825" target="_blank" rel="noopener noreferrer" className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Fale connosco: WhatsApp</a>
+            <a href="https://www.instagram.com/mainga.ao" target="_blank" rel="noopener noreferrer" className="block py-1 text-left hover:underline" style={{ color: C.muted }}>Instagram @mainga.ao</a>
             <button onClick={() => setView("privacidade")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_privacy")}</button>
             <button onClick={() => setView("termos")} className="block py-1 text-left hover:underline" style={{ color: C.muted }}>{t(lang, "footer_terms")}</button>
             {session && isAdmin && (
@@ -1827,6 +1835,7 @@ function StoryIntro({ lang, onDone, canSkip }) {
             <span className="text-xs uppercase tracking-[0.25em] block mb-3" style={{ color: C.gold, fontFamily: "'JetBrains Mono', monospace" }}>
               {story.kicker}
             </span>
+            <BrandLogo size={84} style={{ margin: "0 auto 10px" }} />
             <span className="text-3xl font-extrabold tracking-tight" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>
               Mainga <AngolaFlag />
             </span>
