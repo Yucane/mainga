@@ -4540,6 +4540,232 @@ function ResetPassword({ onSave }) {
 }
 
 /* ---------- ADMIN ---------- */
+/* ---------- CARTAZ PARA IMPRIMIR (instituições verificadas) ---------- */
+// Código QR de https://doarmainga.com (29x29, sem margem). Se o endereço do site mudar, é preciso gerar outro.
+const SITE_QR = ["00000000000000000000000000000", "00000000000000000000000000000", "00111111100010001100111111100", "00100000100100010110100000100", "00101110101001000100101110100", "00101110100100100100101110100", "00101110100100111100101110100", "00100000100011101100100000100", "00111111101010101010111111100", "00000000001001010010000000000", "00111011111000110111100010000", "00011111001101110011100000100", "00111110111011111001001011100", "00010001000110111100100001000", "00011100110011010111100101100", "00011100000011000011100100100", "00101010101100010000110011100", "00010001010111011100001001000", "00110100100100110011111100000", "00000000001111100110001101100", "00111111101011100110101101100", "00100000101010111010001101100", "00101110101111001011111101100", "00101110100101000000011110000", "00101110101100010101001000100", "00100000101011000111001101000", "00111111101110100110010001100", "00000000000000000000000000000", "00000000000000000000000000000"];
+
+function wrapLines(g, text, maxWidth) {
+  const words = text.split(" ");
+  const lines = [];
+  let line = "";
+  words.forEach((w) => {
+    const test = line ? `${line} ${w}` : w;
+    if (g.measureText(test).width > maxWidth && line) { lines.push(line); line = w; } else { line = test; }
+  });
+  if (line) lines.push(line);
+  return lines;
+}
+
+function drawPoster(canvas, { institutionName, mode, flag }) {
+  const W = 2100, H = 2970;
+  canvas.width = W;
+  canvas.height = H;
+  const g = canvas.getContext("2d");
+  const F = "'Bricolage Grotesque', 'Inter', 'Helvetica Neue', Arial, sans-serif";
+  const INK = "#1A1210";
+
+  g.fillStyle = "#FFFFFF";
+  g.fillRect(0, 0, W, H);
+
+  // faixa de topo
+  g.fillStyle = C.garnet;
+  g.fillRect(0, 0, W, 420);
+  g.textBaseline = "alphabetic";
+  g.textAlign = "left";
+  g.font = `800 150px ${F}`;
+  const wordW = g.measureText("Mainga").width;
+  const startX = (W - (wordW + 50 + 200)) / 2;
+  g.fillStyle = "#FFFFFF";
+  g.fillText("Mainga", startX, 235);
+  if (flag) {
+    g.save();
+    roundRectPath(g, startX + wordW + 50, 135, 200, 133, 14);
+    g.clip();
+    g.drawImage(flag, startX + wordW + 50, 135, 200, 133);
+    g.restore();
+  }
+  g.textAlign = "center";
+  g.font = `600 56px ${F}`;
+  g.fillStyle = "rgba(255,255,255,0.92)";
+  g.fillText("Doar sangue em Angola", W / 2, 340);
+
+  // frase principal
+  g.fillStyle = INK;
+  g.font = `800 168px ${F}`;
+  const [l1, l2] = mode === "precisa"
+    ? ["Precisa de sangue?", "Encontre doadores."]
+    : ["Aqui doa-se sangue.", "Registe-se na Mainga."];
+  g.fillText(l1, W / 2, 700);
+  g.fillStyle = C.garnet;
+  g.fillText(l2, W / 2, 890);
+
+  // instituição
+  g.fillStyle = INK;
+  let size = 84;
+  const name = institutionName || "A sua instituição";
+  do { g.font = `700 ${size}px ${F}`; size -= 4; } while (g.measureText(name).width > 1800 && size > 40);
+  g.fillText(name, W / 2, 1040);
+
+  // selo verificado (a cápsula ajusta-se ao texto)
+  g.font = `700 46px ${F}`;
+  const pillText = "Instituição verificada pela Mainga";
+  const pillW = Math.ceil(g.measureText(pillText).width) + 190, pillH = 92, pillX = (W - pillW) / 2, pillY = 1085;
+  roundRectPath(g, pillX, pillY, pillW, pillH, 46);
+  g.fillStyle = "#E3F4E8";
+  g.fill();
+  g.strokeStyle = "#1F8A4C";
+  g.lineWidth = 4;
+  g.stroke();
+  g.lineWidth = 9;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.beginPath();
+  g.moveTo(pillX + 50, pillY + 48);
+  g.lineTo(pillX + 72, pillY + 70);
+  g.lineTo(pillX + 112, pillY + 26);
+  g.stroke();
+  g.fillStyle = "#1F8A4C";
+  g.textAlign = "left";
+  g.fillText(pillText, pillX + 140, pillY + 62);
+  g.textAlign = "center";
+
+  // código QR (grande, com margem branca à volta para ler bem)
+  const box = 980, bx = (W - box) / 2, by = 1245;
+  roundRectPath(g, bx, by, box, box, 44);
+  g.fillStyle = "#FFFFFF";
+  g.fill();
+  g.strokeStyle = INK;
+  g.lineWidth = 12;
+  g.stroke();
+  const n = SITE_QR.length;
+  const quiet = 2;
+  const cell = Math.floor((box - 40) / (n + quiet * 2));
+  const qrSize = cell * n;
+  const qx = bx + (box - qrSize) / 2, qy = by + (box - qrSize) / 2;
+  g.fillStyle = "#000000";
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (SITE_QR[r][c] === "1") g.fillRect(qx + c * cell, qy + r * cell, cell, cell);
+    }
+  }
+
+  g.fillStyle = INK;
+  g.font = `600 62px ${F}`;
+  g.fillText("Aponte a câmara do telemóvel", W / 2, 2305);
+  g.fillStyle = C.garnet;
+  g.font = `800 92px ${F}`;
+  g.fillText("doarmainga.com", W / 2, 2415);
+
+  // 3 passos
+  const steps = [["1", "Registe-se", "em 2 minutos"], ["2", "Receba avisos", "de pedidos perto de si"], ["3", "Salve vidas", "com uma doação"]];
+  steps.forEach(([num, a, b], i) => {
+    const cx = 350 + i * 700;
+    g.beginPath();
+    g.arc(cx, 2540, 48, 0, Math.PI * 2);
+    g.fillStyle = C.garnet;
+    g.fill();
+    g.fillStyle = "#FFFFFF";
+    g.font = `800 56px ${F}`;
+    g.fillText(num, cx, 2560);
+    g.fillStyle = INK;
+    g.font = `700 54px ${F}`;
+    g.fillText(a, cx, 2650);
+    g.fillStyle = "#5B4B44";
+    g.font = `500 42px ${F}`;
+    g.fillText(b, cx, 2706);
+  });
+
+  g.fillStyle = "#5B4B44";
+  g.font = `500 44px ${F}`;
+  wrapLines(g, "Gratuito para doadores e famílias. Feito para que nenhuma família perca alguém por falta de sangue.", 1700).forEach((line, i) => {
+    g.fillText(line, W / 2, 2822 + i * 58);
+  });
+}
+
+function PosterMaker({ institution }) {
+  const canvasRef = useRef(null);
+  const flagRef = useRef(null);
+  const [mode, setMode] = useState(["banco_de_sangue", "hospital"].includes(institution.kind) ? "doa" : "precisa");
+  const [flagReady, setFlagReady] = useState(false);
+
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => { flagRef.current = img; setFlagReady(true); };
+    img.src = "/flag-angola.jpg";
+  }, []);
+
+  useEffect(() => {
+    const draw = () => canvasRef.current && drawPoster(canvasRef.current, { institutionName: institution.name, mode, flag: flagRef.current });
+    draw();
+    try { document.fonts?.load("800 150px 'Bricolage Grotesque'").then(draw).catch(() => {}); } catch { /* sem problema */ }
+  }, [institution.name, mode, flagReady]);
+
+  const download = () => {
+    canvasRef.current.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "cartaz-mainga.png";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }, "image/png");
+  };
+
+  const printIt = () => {
+    const url = canvasRef.current.toDataURL("image/png");
+    const w = window.open("", "_blank");
+    if (!w) { download(); return; }
+    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Cartaz Mainga</title><style>@page{size:A4;margin:0}html,body{margin:0;background:#fff}img{width:100%;display:block}</style></head><body><img alt="Cartaz Mainga"></body></html>');
+    w.document.close();
+    const img = w.document.querySelector("img");
+    const go = () => { try { w.focus(); w.print(); } catch { /* sem problema */ } };
+    img.onload = go;
+    img.src = url;
+    if (img.complete) go();
+  };
+
+  return (
+    <div className="rounded-2xl p-5 sm:p-6 grid md:grid-cols-[minmax(0,260px)_1fr] gap-6 items-start" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      <div className="mx-auto w-full" style={{ maxWidth: 260 }}>
+        <canvas
+          ref={canvasRef}
+          className="w-full rounded-lg"
+          style={{ aspectRatio: "2100 / 2970", boxShadow: "0 10px 34px rgba(0,0,0,0.55)", background: "#fff" }}
+          aria-label="Pré-visualização do cartaz A4"
+        />
+      </div>
+      <div>
+        <h3 className="text-lg font-extrabold mb-1" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>Cartaz para colar no seu hospital</h3>
+        <p className="text-sm mb-4" style={{ color: C.muted }}>
+          Folha A4, pronta a imprimir, com o nome da vossa instituição, o selo Verificado e um código QR que leva ao site. Quem passa na sala de espera só precisa de apontar o telemóvel.
+        </p>
+        <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>Mensagem do cartaz</div>
+        <div className="flex gap-2 flex-wrap mb-5">
+          {[["doa", "Aqui doa-se sangue"], ["precisa", "Precisa de sangue?"]].map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setMode(id)}
+              aria-pressed={mode === id}
+              className="px-4 py-2 rounded-full text-sm font-semibold"
+              style={{ background: mode === id ? C.garnetSoft : "transparent", color: mode === id ? C.garnet : C.muted, border: `1px solid ${mode === id ? C.garnet : C.line}` }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          <Btn icon={FileCheck2} onClick={printIt}>Imprimir</Btn>
+          <Btn variant="ghost" onClick={download}>Descarregar imagem</Btn>
+        </div>
+        <p className="text-xs mt-4" style={{ color: C.faint }}>Imprima em branco e preto ou a cores. O código QR funciona nos dois. Use "Aqui doa-se sangue" só se a vossa instituição faz colheitas.</p>
+      </div>
+    </div>
+  );
+}
+
 function Stepper({ step, rejected }) {
   const steps = [
     ["Candidatura enviada", FileCheck2],
@@ -4789,6 +5015,18 @@ function Instituicao({ myInstitution, donors, onApply, onResubmit, onReveal, onG
         </div>
         <Btn variant="gold" icon={Radio} onClick={onGoPublicar}>Publicar pedido verificado</Btn>
       </div>
+      <h3 className="text-sm font-bold uppercase tracking-wide mb-3 mt-2" style={{ color: C.gold, fontFamily: "'JetBrains Mono', monospace" }}>Material para a sua instituição</h3>
+      <PosterMaker institution={myInstitution} />
+      <div className="mt-3 mb-8">
+        <Btn
+          variant="subtle"
+          icon={Send}
+          onClick={() => shareRequest(`A ${myInstitution.name} está na Mainga, a plataforma gratuita que liga quem precisa de sangue a quem pode doar. Registe-se como doador e escolha "${myInstitution.name}": ${SITE_URL}`)}
+        >
+          Convidar os nossos doadores pelo WhatsApp
+        </Btn>
+      </div>
+
       <p className="text-sm mb-6" style={{ color: C.muted }}>
         Aqui aparecem os doadores que escolheram a vossa instituição ao registarem-se na Mainga. Peçam aos vossos doadores para se registarem em doarmainga.com e escolherem "{myInstitution.name}".
       </p>
