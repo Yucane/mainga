@@ -179,6 +179,20 @@ const INSTITUTION_KINDS = {
   outra: "Outra",
 };
 
+function thanksFromRow(row, myUserId) {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    kind: row.kind,
+    name: row.author_name || "Anónimo",
+    province: row.province || "",
+    message: row.message,
+    approved: !!row.approved,
+    mine: !!myUserId && row.user_id === myUserId,
+    createdAt: new Date(row.created_at).getTime(),
+  };
+}
+
 function institutionFromRow(row) {
   return {
     id: row.id,
@@ -305,6 +319,13 @@ const api = {
   },
   revealContact: (token, donorId) =>
     sbFetch("/rest/v1/rpc/reveal_donor_contact", { method: "POST", token, body: { target_donor_id: donorId } }),
+  thanks: {
+    list: (token) => sbFetch("/rest/v1/thanks?select=*&order=created_at.desc&limit=200", { token }),
+    insert: (token, row) =>
+      sbFetch("/rest/v1/thanks", { method: "POST", token, body: row, headers: { Prefer: "return=representation" } }),
+    approve: (token, id) => sbFetch(`/rest/v1/thanks?id=eq.${id}`, { method: "PATCH", token, body: { approved: true } }),
+    remove: (token, id) => sbFetch(`/rest/v1/thanks?id=eq.${id}`, { method: "DELETE", token }),
+  },
   institutions: {
     listPublic: () => sbFetch("/rest/v1/institutions_public?select=*&order=name"),
     listVisible: (token) => sbFetch("/rest/v1/institutions?select=*&order=created_at.desc", { token }),
@@ -733,6 +754,8 @@ function MaingaApp() {
   const [requests, setRequests] = useState([]);
   const [verifiedRequesters, setVerifiedRequesters] = useState({});
   const [institutionsPublic, setInstitutionsPublic] = useState([]);
+  const [thanks, setThanks] = useState([]);
+  const [thanksReady, setThanksReady] = useState(false);
   const [institutionsVisible, setInstitutionsVisible] = useState([]);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState(null);
@@ -933,12 +956,14 @@ function MaingaApp() {
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [donorRows, requestRows, verifiedRows, instPublicRows, instVisibleRows] = await Promise.all([
+      const [donorRows, requestRows, verifiedRows, instPublicRows, instVisibleRows, thanksRows] = await Promise.all([
         api.donors.list(session?.token),
         api.requests.list(session?.token),
         api.verifiedRequesters.list(session?.token).catch(() => []),
         api.institutions.listPublic().catch(() => []),
         session ? api.institutions.listVisible(session.token).catch(() => []) : Promise.resolve([]),
+        // se a tabela do mural ainda não existe (SQL por correr), devolve null e o mural fica escondido
+        api.thanks.list(session?.token).catch(() => null),
       ]);
       const mappedRequests = (requestRows || []).map(requestFromRow);
 
@@ -965,6 +990,8 @@ function MaingaApp() {
       setVerifiedRequesters(vMap);
       setInstitutionsPublic((instPublicRows || []).map(institutionFromRow));
       setInstitutionsVisible((instVisibleRows || []).map(institutionFromRow));
+      setThanksReady(Array.isArray(thanksRows));
+      setThanks((thanksRows || []).map((r) => thanksFromRow(r, session?.user?.id)));
       setLastUpdated(Date.now());
     } catch (err) {
       if (!silent) showToast(`Erro ao carregar dados: ${err.message}`, "garnet");
@@ -1021,6 +1048,31 @@ function MaingaApp() {
     setAuthReason(reason);
     setAuthMode("entrar");
     setView("entrar");
+  };
+
+  const addThanks = async ({ kind, message, authorName, province }) => {
+    if (!session) { requireLogin("Entre para deixar a sua mensagem. Assim evitamos mensagens falsas."); return false; }
+    try {
+      const rows = await api.thanks.insert(session.token, { user_id: session.user.id, kind, message, author_name: authorName, province });
+      if (rows && rows[0]) setThanks((prev) => [thanksFromRow(rows[0], session.user.id), ...prev]);
+      showToast("Obrigado! A sua mensagem vai aparecer depois de ser revista pela equipa.", "green");
+      return true;
+    } catch (err) {
+      showToast(/limite|limit|3 mensagens/i.test(err.message) ? "Já enviou 3 mensagens hoje. Volte amanhã." : `Não foi possível enviar: ${err.message}`, "garnet");
+      return false;
+    }
+  };
+  const approveThanks = async (id) => {
+    try {
+      await api.thanks.approve(session.token, id);
+      setThanks((prev) => prev.map((t) => (t.id === id ? { ...t, approved: true } : t)));
+    } catch (err) { showToast(`Erro: ${err.message}`, "garnet"); }
+  };
+  const deleteThanks = async (id) => {
+    try {
+      await api.thanks.remove(session.token, id);
+      setThanks((prev) => prev.filter((t) => t.id !== id));
+    } catch (err) { showToast(`Erro: ${err.message}`, "garnet"); }
   };
 
   const submitAuth = async () => {
@@ -1613,6 +1665,13 @@ function MaingaApp() {
                 goInstituicao={() => setView("instituicao")}
                 loading={loading}
                 myName={myDonor?.name}
+                mySex={myDonor?.sex}
+                hasProfile={!!myDonor}
+                thanks={thanks}
+                thanksReady={thanksReady}
+                loggedIn={!!session}
+                onRequireLogin={() => requireLogin("Entre para deixar a sua mensagem. Assim evitamos mensagens falsas.")}
+                onSubmitThanks={addThanks}
                 lastUpdated={lastUpdated}
                 refreshing={refreshing}
                 onRefresh={refreshFeed}
@@ -1645,6 +1704,9 @@ function MaingaApp() {
             {view === "admin" && session && isAdmin && (
               <Admin
                 institutions={institutionsVisible}
+                thanks={thanks}
+                onApproveThanks={approveThanks}
+                onDeleteThanks={deleteThanks}
                 onSetInstitutionStatus={setInstitutionStatus}
                 isAdmin={isAdmin}
                 donors={donors}
@@ -2443,6 +2505,320 @@ function FaqSection() {
   );
 }
 
+/* ---------- O meu percurso: lembrete da próxima doação + medalhas (guardado só no telemóvel) ---------- */
+const DONATIONS_KEY = "mainga_donations_v1";
+const BADGES = [
+  { id: "gota", min: 1, name: "Primeira gota", desc: "Registou a 1.ª doação", icon: Droplet },
+  { id: "confianca", min: 3, name: "Doador de confiança", desc: "3 doações", icon: ShieldCheck },
+  { id: "coracao", min: 5, name: "Coração de ouro", desc: "5 doações", icon: Heart },
+  { id: "heroi", min: 10, name: "Herói do sangue", desc: "10 doações", icon: Activity },
+  { id: "lenda", min: 20, name: "Lenda da Mainga", desc: "20 doações", icon: Users },
+];
+
+function loadDonationLog() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DONATIONS_KEY) || "{}");
+    const dates = Array.isArray(raw.dates) ? raw.dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
+    return { dates: [...new Set(dates)].sort().reverse(), sex: raw.sex === "feminino" || raw.sex === "masculino" ? raw.sex : "" };
+  } catch {
+    return { dates: [], sex: "" };
+  }
+}
+function saveDonationLog(log) {
+  try { localStorage.setItem(DONATIONS_KEY, JSON.stringify(log)); } catch { /* sem armazenamento: continua a funcionar até fechar */ }
+}
+function isoToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function formatPtDate(d) {
+  try { return d.toLocaleDateString("pt-PT", { day: "numeric", month: "long", year: "numeric" }); } catch { return d.toDateString(); }
+}
+function buildReminderIcs(eligibleDate) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const ymd = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+  const next = new Date(eligibleDate); next.setDate(next.getDate() + 1);
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  return [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mainga//Lembrete//PT", "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:mainga-${ymd(eligibleDate)}-${Date.now()}@doarmainga.com`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${ymd(eligibleDate)}`,
+    `DTEND;VALUE=DATE:${ymd(next)}`,
+    "SUMMARY:Já pode voltar a doar sangue",
+    `DESCRIPTION:Já passou o tempo de espera desde a sua última doação. Veja os pedidos perto de si em ${SITE_URL}`,
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Já pode voltar a doar sangue", "TRIGGER:PT9H", "END:VALARM",
+    "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
+}
+
+function MeuPercurso({ knownSex, hasProfile, onRegister, onGoRequests }) {
+  const [log, setLog] = useState(() => loadDonationLog());
+  const [date, setDate] = useState(isoToday());
+  const [error, setError] = useState("");
+  const [celebrate, setCelebrate] = useState(null);
+  const now = useNow(60000);
+
+  const sex = knownSex || log.sex || "";
+  const count = log.dates.length;
+  const latest = log.dates[0] || null;
+  const intervalDays = DONATION_INTERVAL_DAYS[sex] || DONATION_INTERVAL_DAYS.default;
+  const eligibleDate = latest ? donorEligibleDate(latest, sex) : null;
+  const daysLeft = eligibleDate ? Math.ceil((eligibleDate.getTime() - now) / 86400000) : 0;
+  const canDonate = !latest || daysLeft <= 0;
+  const progress = latest ? Math.min(1, Math.max(0, 1 - daysLeft / intervalDays)) : 0;
+  const earned = BADGES.filter((b) => count >= b.min);
+  const nextBadge = BADGES.find((b) => count < b.min);
+  const topBadge = earned[earned.length - 1];
+
+  const update = (next) => { setLog(next); saveDonationLog(next); };
+  const addDonation = () => {
+    setError("");
+    if (!date) { setError("Escolha a data da doação."); return; }
+    if (date > isoToday()) { setError("Essa data ainda não chegou."); return; }
+    if (log.dates.includes(date)) { setError("Essa doação já está registada."); return; }
+    const before = BADGES.filter((b) => count >= b.min).length;
+    const next = { ...log, dates: [...log.dates, date].sort().reverse() };
+    update(next);
+    buzz();
+    const after = BADGES.filter((b) => next.dates.length >= b.min);
+    setCelebrate({ key: Date.now(), badge: after.length > before ? after[after.length - 1] : null });
+  };
+  const removeDonation = (d) => update({ ...log, dates: log.dates.filter((x) => x !== d) });
+  const chooseSex = (s) => update({ ...log, sex: s });
+  const downloadIcs = () => {
+    if (!eligibleDate) return;
+    const blob = new Blob([buildReminderIcs(eligibleDate)], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "lembrete-mainga.ics";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const shareText = count > 0
+    ? `Já doei sangue ${count} ${count === 1 ? "vez" : "vezes"}${topBadge ? ` e tenho a medalha «${topBadge.name}» na Mainga` : ""}. Doar é grátis e pode salvar vidas. Junte-se: ${SITE_URL}`
+    : `Vou começar a doar sangue. Junte-se a mim na Mainga: ${SITE_URL}`;
+
+  return (
+    <div className="rounded-2xl p-5 sm:p-6" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      {celebrate && <DropBurst key={celebrate.key} />}
+      {celebrate?.badge && (
+        <div className="fadeUp rounded-xl p-3.5 mb-5 flex items-center gap-3" style={{ background: C.goldSoft, border: `1px solid ${C.gold}` }} role="status">
+          <celebrate.badge.icon size={22} color={C.gold} />
+          <div className="text-sm"><b>Nova medalha: {celebrate.badge.name}!</b> Obrigado por doar. Pode ter ajudado até 3 pessoas.</div>
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>Próxima doação</div>
+          {!latest ? (
+            <p className="text-sm mb-4" style={{ color: C.muted }}>
+              Registe a data da sua última doação e a Mainga diz-lhe quando pode doar outra vez. Fica guardado só neste telemóvel.
+            </p>
+          ) : canDonate ? (
+            <div className="rounded-xl p-4 mb-4" style={{ background: C.greenSoft, border: `1px solid ${C.green}` }}>
+              <div className="font-extrabold text-lg" style={{ color: C.green }}>Já pode doar outra vez</div>
+              <p className="text-sm mt-1" style={{ color: C.muted }}>Passaram-se pelo menos {intervalDays} dias desde {formatPtDate(new Date(latest + "T12:00:00"))}.</p>
+              <div className="mt-3"><Btn variant="primary" onClick={onGoRequests} icon={ArrowRight}>Ver pedidos perto de mim</Btn></div>
+            </div>
+          ) : (
+            <div className="rounded-xl p-4 mb-4" style={{ background: C.surfaceRaised, border: `1px solid ${C.line}` }}>
+              <div className="font-extrabold text-3xl" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.paper }}>
+                {daysLeft} {daysLeft === 1 ? "dia" : "dias"}
+              </div>
+              <p className="text-sm mt-1" style={{ color: C.muted }}>para poder doar de novo, a {formatPtDate(eligibleDate)}.</p>
+              <div className="h-2 rounded-full mt-3 overflow-hidden" style={{ background: C.line }} role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+                <div className="h-full rounded-full" style={{ width: `${progress * 100}%`, background: C.garnet, transition: "width .6s ease" }} />
+              </div>
+              <div className="mt-3"><Btn variant="subtle" onClick={downloadIcs}>Guardar no calendário</Btn></div>
+            </div>
+          )}
+
+          {!knownSex && (
+            <div className="mb-4">
+              <div className="text-xs mb-1.5" style={{ color: C.faint }}>Para calcular o intervalo certo:</div>
+              <div className="flex gap-2">
+                {[["masculino", "Homem (90 dias)"], ["feminino", "Mulher (120 dias)"]].map(([id, label]) => (
+                  <button key={id} onClick={() => chooseSex(id)} aria-pressed={sex === id} className="px-3.5 py-2 rounded-full text-xs font-semibold"
+                    style={{ background: sex === id ? C.garnetSoft : "transparent", color: sex === id ? C.garnet : C.muted, border: `1px solid ${sex === id ? C.garnet : C.line}` }}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <Field label="Data da doação">
+            <input type="date" value={date} max={isoToday()} onChange={(e) => setDate(e.target.value)} className={inputClass} style={inputStyle} />
+          </Field>
+          {error && <div className="text-xs mb-2" style={{ color: C.garnet }} role="alert">{error}</div>}
+          <Btn icon={Droplet} onClick={addDonation}>Registei uma doação</Btn>
+
+          {log.dates.length > 0 && (
+            <div className="mt-5">
+              <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>As minhas doações</div>
+              <ul className="space-y-1.5">
+                {log.dates.slice(0, 6).map((d) => (
+                  <li key={d} className="flex items-center justify-between text-sm" style={{ color: C.muted }}>
+                    <span>{formatPtDate(new Date(d + "T12:00:00"))}</span>
+                    <button onClick={() => removeDonation(d)} aria-label={`Apagar a doação de ${d}`} className="p-1" style={{ color: C.faint }}><X size={14} /></button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>As minhas medalhas</div>
+          <div className="grid grid-cols-3 gap-3 mb-4">
+            {BADGES.map((b) => {
+              const on = count >= b.min;
+              const Icon = b.icon;
+              return (
+                <div key={b.id} className="text-center" title={b.desc}>
+                  <div className="mx-auto w-14 h-14 rounded-full flex items-center justify-center mb-1.5"
+                    style={{ background: on ? `radial-gradient(circle at 30% 25%, ${C.gold}, ${C.garnet})` : C.surfaceRaised, border: `1.5px solid ${on ? C.gold : C.line}`, opacity: on ? 1 : 0.45, boxShadow: on ? "0 4px 14px rgba(198,41,61,0.4)" : "none" }}>
+                    {on ? <Icon size={22} color="#fff" /> : <Lock size={16} color={C.faint} />}
+                  </div>
+                  <div className="text-[11px] font-semibold leading-tight" style={{ color: on ? C.paper : C.faint }}>{b.name}</div>
+                  <div className="text-[10px] mt-0.5" style={{ color: C.faint }}>{b.desc}</div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-sm mb-4" style={{ color: C.muted }}>
+            {count === 0
+              ? "Registe a sua primeira doação para ganhar a medalha «Primeira gota»."
+              : nextBadge
+                ? `Tem ${count} ${count === 1 ? "doação" : "doações"}. Faltam ${nextBadge.min - count} para «${nextBadge.name}».`
+                : `Tem ${count} doações. Chegou ao topo. Obrigado!`}
+          </p>
+          <div className="flex gap-2 flex-wrap">
+            <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-sm" style={{ background: C.green, color: "#08140d" }}>
+              <Send size={16} /> Partilhar no WhatsApp
+            </a>
+            {!hasProfile && <Btn variant="ghost" onClick={onRegister}>Registar-me como doador</Btn>}
+          </div>
+          <p className="text-xs mt-4" style={{ color: C.faint }}>
+            Os dados ficam só neste telemóvel e não são enviados a ninguém. Se limpar os dados do navegador, perdem-se. Os intervalos (90 dias para homens, 120 para mulheres) são orientação geral: confirme sempre no banco de sangue antes de doar.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Mural de agradecimentos ---------- */
+const THANKS_KINDS = {
+  doador: "Doei sangue",
+  familia: "A minha família foi ajudada",
+  instituicao: "Instituição parceira",
+};
+function validateThanksMessage(msg) {
+  const m = msg.trim();
+  if (m.length < 20) return "Escreva pelo menos 20 caracteres.";
+  if (m.length > 280) return "Máximo de 280 caracteres.";
+  if (/\d{7,}/.test(m.replace(/[\s.\-()+]/g, ""))) return "Não escreva números de telefone.";
+  if (/https?:|www\.|\.com\b|\.ao\b|@\w/i.test(m)) return "Não escreva links nem contas de redes sociais.";
+  return "";
+}
+
+function Mural({ items, loggedIn, onRequireLogin, onSubmit, defaultName }) {
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState("doador");
+  const [message, setMessage] = useState("");
+  const [name, setName] = useState(defaultName || "");
+  const [province, setProvince] = useState("");
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const approved = items.filter((i) => i.approved);
+  const visible = showAll ? approved : approved.slice(0, 4);
+
+  const start = () => { if (!loggedIn) { onRequireLogin(); return; } setOpen(true); };
+  const send = async () => {
+    const problem = validateThanksMessage(message);
+    if (problem) { setError(problem); return; }
+    setError(""); setSending(true);
+    const ok = await onSubmit({ kind, message: message.trim(), authorName: (name.trim() || "Anónimo").slice(0, 30), province: province || null });
+    setSending(false);
+    if (ok) { setOpen(false); setMessage(""); }
+  };
+
+  return (
+    <div>
+      {approved.length === 0 ? (
+        <div className="rounded-2xl p-6 text-center mb-4" style={{ background: C.surface, border: `1px dashed ${C.line}`, color: C.muted }}>
+          <Heart size={22} color={C.garnet} className="mx-auto mb-2" />
+          <p className="text-sm">Ainda não há mensagens. Seja a primeira pessoa a deixar uma.</p>
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-3 mb-4">
+          {visible.map((m) => (
+            <figure key={m.id} className="rounded-2xl p-4" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+              <blockquote className="text-sm leading-relaxed" style={{ color: C.paper }}>«{m.message}»</blockquote>
+              <figcaption className="mt-3 flex items-center gap-2 flex-wrap text-xs" style={{ color: C.muted }}>
+                <Badge tone={m.kind === "familia" ? "gold" : "garnet"}>{THANKS_KINDS[m.kind] || "Mensagem"}</Badge>
+                <span>{m.name}{m.province ? `, ${m.province}` : ""}</span>
+                <span style={{ color: C.faint }}>· {timeAgo(m.createdAt)}</span>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+      {approved.length > 4 && !showAll && (
+        <button onClick={() => setShowAll(true)} className="text-sm font-semibold mb-4" style={{ color: C.gold }}>Ver todas as mensagens ({approved.length})</button>
+      )}
+
+      {items.some((i) => !i.approved && i.mine) && (
+        <p className="text-xs mb-4" style={{ color: C.muted }} role="status">A sua mensagem está a aguardar revisão. Aparece aqui assim que for aprovada.</p>
+      )}
+
+      {!open ? (
+        <Btn icon={Heart} onClick={start}>Deixar uma mensagem</Btn>
+      ) : (
+        <div className="rounded-2xl p-5 fadeUp" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+          <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>Quem é você?</div>
+          <div className="flex gap-2 flex-wrap mb-4">
+            {Object.entries(THANKS_KINDS).map(([id, label]) => (
+              <button key={id} onClick={() => setKind(id)} aria-pressed={kind === id} className="px-3.5 py-2 rounded-full text-xs font-semibold"
+                style={{ background: kind === id ? C.garnetSoft : "transparent", color: kind === id ? C.garnet : C.muted, border: `1px solid ${kind === id ? C.garnet : C.line}` }}>{label}</button>
+            ))}
+          </div>
+          <Field label="A sua mensagem">
+            <textarea value={message} onChange={(e) => setMessage(e.target.value)} maxLength={280} rows={4} className={inputClass} style={inputStyle}
+              placeholder="Ex: Doei pela primeira vez hoje. Pensei no meu tio e senti que valeu a pena." />
+            <div className="text-xs mt-1 text-right" style={{ color: C.faint }}>{message.length}/280</div>
+          </Field>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Primeiro nome (opcional)">
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={24} className={inputClass} style={inputStyle} placeholder="Anónimo" />
+            </Field>
+            <Field label="Província (opcional)">
+              <select value={province} onChange={(e) => setProvince(e.target.value)} className={inputClass} style={inputStyle}>
+                <option value="">Não indicar</option>
+                {PROVINCES.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </Field>
+          </div>
+          {error && <div className="text-xs mb-3" style={{ color: C.garnet }} role="alert">{error}</div>}
+          <div className="flex gap-2 flex-wrap">
+            <Btn icon={Send} onClick={send} disabled={sending}>{sending ? "A enviar..." : "Enviar para revisão"}</Btn>
+            <Btn variant="ghost" onClick={() => setOpen(false)}>Cancelar</Btn>
+          </div>
+          <p className="text-xs mt-3" style={{ color: C.faint }}>
+            Antes de aparecer, a equipa lê todas as mensagens. Não escreva telefones, links, nomes completos de doentes nem dados de saúde de outras pessoas.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function InstallCard({ canPrompt, isIOS, onInstall, onDismiss }) {
   return (
     <div className="relative rounded-2xl p-5 flex items-start gap-4" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
@@ -2475,7 +2851,7 @@ function SkeletonCard() {
   );
 }
 
-function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedRequesters, institutions = [], onCloseRequest, onReportRequest, goPublicar, goDoar, goProcurar, goInstituicao, loading, lastUpdated, refreshing, onRefresh, installSlot, myName, lang }) {
+function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedRequesters, institutions = [], onCloseRequest, onReportRequest, goPublicar, goDoar, goProcurar, goInstituicao, loading, lastUpdated, refreshing, onRefresh, installSlot, myName, mySex, hasProfile, thanks = [], thanksReady, loggedIn, onRequireLogin, onSubmitThanks, lang }) {
   const nowTick = useNow();
   const [filterProvince, setFilterProvince] = useState("Todas");
   const [onlyVerified, setOnlyVerified] = useState(false);
@@ -2701,6 +3077,22 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
         </SectionTitle>
         <DonorCardMaker defaultName={myName ? myName.split(" ").slice(0, 2).join(" ") : ""} defaultType={myBloodType} />
       </section>
+
+      <section id="percurso" className="mb-14 scroll-mt-20">
+        <SectionTitle kicker="Só seu" title="O meu percurso de doador">
+          Registe as suas doações, saiba quando pode doar outra vez e ganhe medalhas.
+        </SectionTitle>
+        <MeuPercurso knownSex={mySex} hasProfile={hasProfile} onRegister={goDoar} onGoRequests={() => { const el = document.getElementById("pedidos"); if (el) el.scrollIntoView({ behavior: "smooth" }); else goProcurar(); }} />
+      </section>
+
+      {thanksReady && (
+        <section id="mural" className="mb-14 scroll-mt-20">
+          <SectionTitle kicker="Mural" title="Quem doou, quem foi ajudado">
+            Palavras de quem faz parte desta corrente. Todas as mensagens são lidas pela equipa antes de aparecerem.
+          </SectionTitle>
+          <Mural items={thanks} loggedIn={loggedIn} onRequireLogin={onRequireLogin} onSubmit={onSubmitThanks} defaultName={myName ? myName.split(" ")[0] : ""} />
+        </section>
+      )}
 
       {/* compatibilidade e dúvidas */}
       <section className="mb-14">
@@ -5185,7 +5577,7 @@ function InstitutionReview({ institutions, onSetStatus }) {
   );
 }
 
-function Admin({ isAdmin, donors, requests, verifiedRequesters, institutions = [], onSetInstitutionStatus, onDeleteDonor, onDeleteRequest, onApproveRequest, onAddVerifiedRequester }) {
+function Admin({ isAdmin, donors, requests, verifiedRequesters, institutions = [], thanks = [], onApproveThanks, onDeleteThanks, onSetInstitutionStatus, onDeleteDonor, onDeleteRequest, onApproveRequest, onAddVerifiedRequester }) {
   const [tab, setTab] = useState("doadores");
   const [confirmId, setConfirmId] = useState(null);
   const [institutionInput, setInstitutionInput] = useState({});
@@ -5257,6 +5649,14 @@ function Admin({ isAdmin, donors, requests, verifiedRequesters, institutions = [
           )}
         </button>
         <button
+          onClick={() => setTab("mural")}
+          className="px-3 py-1.5 rounded-full text-sm font-medium flex items-center gap-1.5"
+          style={{ background: tab === "mural" ? C.garnetSoft : "transparent", color: tab === "mural" ? C.garnet : C.muted }}
+        >
+          Mural ({thanks.length})
+          {thanks.filter((t) => !t.approved).length > 0 && <Badge tone="gold">{thanks.filter((t) => !t.approved).length} por rever</Badge>}
+        </button>
+        <button
           onClick={() => setTab("estatisticas")}
           className="px-3 py-1.5 rounded-full text-sm font-medium"
           style={{ background: tab === "estatisticas" ? C.garnetSoft : "transparent", color: tab === "estatisticas" ? C.garnet : C.muted }}
@@ -5267,6 +5667,23 @@ function Admin({ isAdmin, donors, requests, verifiedRequesters, institutions = [
 
       {tab === "instituicoes" ? (
         <InstitutionReview institutions={institutions} onSetStatus={onSetInstitutionStatus} />
+      ) : tab === "mural" ? (
+        <div className="space-y-3">
+          {thanks.length === 0 && <p className="text-sm" style={{ color: C.muted }}>Ainda não há mensagens no mural.</p>}
+          {[...thanks].sort((a, b) => Number(a.approved) - Number(b.approved) || b.createdAt - a.createdAt).map((m) => (
+            <div key={m.id} className="rounded-xl p-4" style={{ background: C.surface, border: `1px solid ${m.approved ? C.line : C.gold}` }}>
+              <p className="text-sm" style={{ color: C.paper }}>«{m.message}»</p>
+              <div className="text-xs mt-2 flex items-center gap-2 flex-wrap" style={{ color: C.muted }}>
+                <Badge tone={m.approved ? "green" : "gold"}>{m.approved ? "Publicada" : "Por rever"}</Badge>
+                <span>{THANKS_KINDS[m.kind] || m.kind} · {m.name}{m.province ? `, ${m.province}` : ""} · {timeAgo(m.createdAt)}</span>
+              </div>
+              <div className="flex gap-2 mt-3">
+                {!m.approved && <Btn variant="primary" onClick={() => onApproveThanks(m.id)} icon={Check}>Aprovar</Btn>}
+                <Btn variant="ghost" onClick={() => onDeleteThanks(m.id)} icon={X}>Apagar</Btn>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : tab === "estatisticas" ? (
         <div className="space-y-6">
           <div className="grid grid-cols-3 gap-3">
