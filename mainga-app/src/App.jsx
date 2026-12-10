@@ -1824,28 +1824,34 @@ function Photo({ src, alt = "", className = "", style = {} }) {
 const STORY = {
   pt: {
     kicker: "Antes de entrar",
+    notice: "Nós não lucramos com sangue.",
+    strong: [0, 4, 5, 7],
     paragraphs: [
-      "Em Angola, todos os dias, há uma família à porta de um hospital a fazer a mesma pergunta: «Alguém tem sangue?»",
-      "Há mães que ouviram «venha depressa» e já não chegaram a tempo. Filhos que cresceram sem o pai. Irmãos que passaram horas a ligar para toda a gente, a olhar para o telefone, a esperar por um doador que não apareceu a tempo.",
-      "Não faltou amor. Faltou ligação. O sangue existia, em pessoas saudáveis, a poucos quilómetros dali. Só que ninguém sabia.",
-      "A Mainga nasceu dessa dor. Das famílias que perderam, ou que quase perderam, alguém que amavam, só porque o sangue não chegou a tempo.",
-      "Aqui ninguém lucra. Não cobramos aos doadores, não cobramos às famílias, não vendemos sangue nem contactos. Tudo isto foi feito por uma única razão: que nenhuma família volte a perder alguém por falta de um doador.",
-      "Se doar, pode estar a salvar uma vida. Se precisar, não está sozinho. E se hoje não puder fazer nenhuma das duas coisas, partilhe um pedido. Também isso salva.",
-      "Obrigado por estar aqui. Por quem já partiu, e por quem ainda podemos salvar.",
+      "«Alguém tem sangue?»",
+      "Todos os dias, em algum hospital de Angola, há uma família a fazer esta pergunta, com a voz a tremer. Liga ao irmão, ao primo, ao vizinho. Os minutos passam. Lá dentro, alguém que amam está à espera.",
+      "Há mães que ouviram «venha depressa» e já não chegaram. Há filhos que cresceram a olhar para uma fotografia.",
+      "Não faltou amor. Não faltaram pessoas boas. O sangue existia, a poucos quilómetros dali, em alguém saudável que teria doado sem pensar duas vezes. Só que ninguém sabia.",
+      "Foi por isso que nasceu a Mainga: para que quem precisa e quem pode doar se encontrem a tempo.",
+      "Nós não lucramos com sangue. Não cobramos aos doadores, nem às famílias, e não vendemos sangue nem contactos. Fazemos isto por quem já perdemos e por quem ainda podemos salvar.",
+      "Se puder doar, doe. Se precisar, não está sozinho. Se hoje não puder fazer nenhuma das duas, partilhe um pedido: também isso salva.",
+      "Que nenhuma família volte a perder alguém por falta de um doador a tempo.",
     ],
     button: "Avançar",
     sign: "Mainga · Doar sangue em Angola",
   },
   en: {
     kicker: "Before you enter",
+    notice: "We do not profit from blood.",
+    strong: [0, 4, 5, 7],
     paragraphs: [
-      "In Angola, every single day, a family stands at a hospital door asking the same question: “Does anyone have blood?”",
-      "Some mothers heard “come quickly” and did not arrive in time. Some children grew up without a father. Some siblings spent hours calling everyone they knew, staring at the phone, waiting for a donor who did not arrive in time.",
-      "It was not a lack of love. It was a lack of connection. The blood existed, in healthy people, a few kilometres away. But nobody knew.",
-      "Mainga was born from that pain. From the families who lost, or nearly lost, someone they loved, only because blood did not arrive in time.",
-      "Nobody profits here. We do not charge donors, we do not charge families, we do not sell blood or contacts. All of this exists for one reason: so that no family loses someone for lack of a donor.",
-      "If you donate, you may be saving a life. If you need blood, you are not alone. And if today you can do neither, share a request. That saves lives too.",
-      "Thank you for being here. For those we lost, and for those we can still save.",
+      "“Does anyone have blood?”",
+      "Every day, in some hospital in Angola, a family is asking this question with a trembling voice. They call a brother, a cousin, a neighbour. Minutes pass. Inside, someone they love is waiting.",
+      "Some mothers heard “come quickly” and did not arrive in time. Some children grew up looking at a photograph.",
+      "It was not a lack of love. It was not a lack of good people. The blood existed, a few kilometres away, in a healthy person who would have given it without a second thought. But nobody knew.",
+      "That is why Mainga was born: so that those who need blood and those who can give it find each other in time.",
+      "We do not profit from blood. We do not charge donors or families, and we do not sell blood or contacts. We do this for those we have lost and for those we can still save.",
+      "If you can donate, donate. If you need blood, you are not alone. If today you can do neither, share a request: that saves lives too.",
+      "May no family ever again lose someone for lack of a donor in time.",
     ],
     button: "Continue",
     sign: "Mainga · Donate blood in Angola",
@@ -1902,12 +1908,12 @@ function StoryIntro({ lang, onDone, canSkip }) {
               Mainga <AngolaFlag />
             </span>
             <div className="flex justify-center mt-3"><PulseLine w={120} /></div>
+            <div className="inline-block mt-4 px-4 py-1.5 rounded-full text-xs font-bold" style={{ border: `1px solid ${C.gold}`, color: C.gold, background: C.goldSoft }}>{story.notice}</div>
           </div>
 
           <div className="space-y-6 text-center">
             {story.paragraphs.slice(0, shown).map((text, i) => {
-              const last = i === total - 1;
-              const strong = i === 0 || i === 4 || last;
+              const strong = story.strong.includes(i);
               return (
                 <p
                   key={i}
@@ -2819,6 +2825,118 @@ function Mural({ items, loggedIn, onRequireLogin, onSubmit, defaultName }) {
   );
 }
 
+/* ---------- Mito ou verdade ---------- */
+const MYTH_QUESTIONS = [
+  { s: "Uma única doação de sangue pode ajudar até 3 pessoas.", a: true, why: "O sangue doado é separado em componentes (glóbulos vermelhos, plasma e plaquetas), e cada um pode ajudar um doente diferente." },
+  { s: "Doar sangue dói muito.", a: false, why: "Sente-se apenas a picada da agulha, como numa análise ao sangue. O resto é ficar sentado ou deitado cerca de dez minutos." },
+  { s: "Quem doa sangue fica fraco durante semanas.", a: false, why: "A maioria das pessoas sente-se bem pouco depois, desde que descanse, coma e beba água. O corpo repõe o líquido em horas e as células em semanas." },
+  { s: "Só quem tem sangue do tipo O pode doar.", a: false, why: "Todos os grupos sanguíneos são precisos. O tipo O- serve a mais pessoas, mas os doentes também precisam de A, B e AB." },
+  { s: "Doar sangue tem de ser sempre voluntário e sem pagamento.", a: true, why: "É a regra recomendada pela Organização Mundial da Saúde: o sangue de quem doa por vontade própria é o mais seguro. Na Mainga também ninguém paga nem recebe." },
+  { s: "Pode apanhar-se uma doença por doar sangue.", a: false, why: "O material (agulha e saco) é novo, esterilizado e de uso único. Não há risco de apanhar nada por doar." },
+  { s: "Depois de doar, é preciso esperar alguns meses antes de doar outra vez.", a: true, why: "O corpo precisa de tempo para repor o ferro e as células. O intervalo costuma ser de cerca de 3 meses para homens e 4 para mulheres, mas confirme no banco de sangue." },
+  { s: "Comer bem e beber água antes de doar ajuda a sentir-se melhor.", a: true, why: "Ir de estômago vazio é uma das causas mais comuns de tonturas. Coma algo leve e beba água antes, e descanse um pouco depois." },
+];
+
+function mythResult(score, total) {
+  const r = score / total;
+  if (r === 1) return { title: "Mestre do sangue", text: "Não falhou nenhuma. Agora desafie quem conhece." };
+  if (r >= 0.75) return { title: "Quase perfeito", text: "Sabe bem do assunto. Partilhe com quem ainda tem dúvidas." };
+  if (r >= 0.5) return { title: "Está no bom caminho", text: "Já sabe o essencial. Veja as respostas que falhou e partilhe." };
+  return { title: "Ainda há muito a descobrir", text: "Não faz mal: muita gente acredita nestes mitos. Por isso é que este jogo existe." };
+}
+
+function MitoOuVerdade({ onRegister }) {
+  const [order] = useState(() => {
+    const a = MYTH_QUESTIONS.map((_, i) => i);
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  });
+  const [round, setRound] = useState(0);
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState(null);
+  const [score, setScore] = useState(0);
+  const seq = useMemo(() => {
+    const a = [...order];
+    // em cada nova ronda, outra ordem
+    for (let k = 0; k < round; k++) a.push(a.shift());
+    return round === 0 ? a : [...a].reverse();
+  }, [order, round]);
+  const total = seq.length;
+  const done = i >= total;
+  const q = !done ? MYTH_QUESTIONS[seq[i]] : null;
+  const answered = picked !== null;
+  const correct = answered && picked === q.a;
+
+  const answer = (v) => {
+    if (answered) return;
+    setPicked(v);
+    if (v === q.a) setScore((s) => s + 1);
+    buzz();
+  };
+  const next = () => { setPicked(null); setI((n) => n + 1); };
+  const again = () => { setRound((r) => r + 1); setI(0); setScore(0); setPicked(null); };
+  const res = done ? mythResult(score, total) : null;
+  const shareText = `Acertei ${score} de ${total} no «Mito ou verdade» da Mainga sobre doar sangue. Consegue fazer melhor? ${SITE_URL}`;
+
+  return (
+    <div className="rounded-2xl p-5 sm:p-6" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
+      {!done ? (
+        <>
+          <div className="flex items-center justify-between mb-4 text-xs" style={{ color: C.faint, fontFamily: "'JetBrains Mono', monospace" }}>
+            <span>Pergunta {i + 1} de {total}</span>
+            <span>Pontos: {score}</span>
+          </div>
+          <div className="h-1.5 rounded-full mb-5 overflow-hidden" style={{ background: C.line }}>
+            <div className="h-full rounded-full" style={{ width: `${(i / total) * 100}%`, background: C.garnet, transition: "width .4s ease" }} />
+          </div>
+          <p key={i} className="fadeUp text-xl sm:text-2xl font-extrabold leading-snug mb-6" style={{ fontFamily: "'Bricolage Grotesque', sans-serif" }}>«{q.s}»</p>
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            {[[false, "Mito"], [true, "Verdade"]].map(([v, label]) => {
+              const isPicked = picked === v;
+              const isRight = answered && q.a === v;
+              const bg = !answered ? C.surfaceRaised : isRight ? C.greenSoft : isPicked ? C.garnetSoft : C.surfaceRaised;
+              const bd = !answered ? C.line : isRight ? C.green : isPicked ? C.garnet : C.line;
+              return (
+                <button key={label} onClick={() => answer(v)} disabled={answered} aria-pressed={isPicked}
+                  className="py-4 rounded-xl text-lg font-extrabold transition-transform active:scale-[0.97]"
+                  style={{ background: bg, border: `2px solid ${bd}`, color: C.paper, opacity: answered && !isRight && !isPicked ? 0.5 : 1 }}>
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          {answered && (
+            <div className="fadeUp rounded-xl p-4" role="status" style={{ background: correct ? C.greenSoft : C.garnetSoft, border: `1px solid ${correct ? C.green : C.garnet}` }}>
+              <div className="font-extrabold mb-1" style={{ color: correct ? C.green : C.garnet }}>{correct ? "Certo!" : `Não bem. Era ${q.a ? "verdade" : "mito"}.`}</div>
+              <p className="text-sm" style={{ color: C.paper }}>{q.why}</p>
+              <div className="mt-3"><Btn icon={ArrowRight} onClick={next}>{i + 1 >= total ? "Ver o meu resultado" : "Seguinte"}</Btn></div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="text-center fadeUp">
+          <DropBurst key={`r${round}`} />
+          <div className="text-xs uppercase tracking-widest mb-2" style={{ color: C.gold, fontFamily: "'JetBrains Mono', monospace" }}>O seu resultado</div>
+          <div className="text-6xl font-extrabold mb-1" style={{ fontFamily: "'Bricolage Grotesque', sans-serif", color: C.garnet }}>{score}/{total}</div>
+          <div className="text-xl font-extrabold mb-2">{res.title}</div>
+          <p className="text-sm mb-5 max-w-sm mx-auto" style={{ color: C.muted }}>{res.text}</p>
+          <div className="flex gap-2 justify-center flex-wrap">
+            <a href={`https://wa.me/?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg font-semibold text-sm" style={{ background: C.green, color: "#08140d" }}>
+              <Send size={16} /> Desafiar amigos no WhatsApp
+            </a>
+            <Btn variant="ghost" onClick={again}>Jogar outra vez</Btn>
+            <Btn variant="subtle" onClick={onRegister}>Quero doar</Btn>
+          </div>
+        </div>
+      )}
+      <p className="text-xs mt-5" style={{ color: C.faint }}>
+        Informação geral para esclarecer dúvidas. Quem decide se pode doar é a equipa do banco de sangue, no momento.
+      </p>
+    </div>
+  );
+}
+
 function InstallCard({ canPrompt, isIOS, onInstall, onDismiss }) {
   return (
     <div className="relative rounded-2xl p-5 flex items-start gap-4" style={{ background: C.surface, border: `1px solid ${C.line}` }}>
@@ -3062,6 +3180,13 @@ function Feed({ requests, donors, stats, currentUserId, myBloodType, verifiedReq
           Responda a 7 perguntas rápidas e saiba.
         </SectionTitle>
         <EligibilityCheck onRegister={goDoar} />
+      </section>
+
+      <section id="jogo" className="mb-14 scroll-mt-20">
+        <SectionTitle kicker="Jogue" title="Mito ou verdade?">
+          8 perguntas rápidas sobre doar sangue. Descubra quanto sabe e desafie os amigos.
+        </SectionTitle>
+        <MitoOuVerdade onRegister={goDoar} />
       </section>
 
       <section id="viagem" className="mb-14 scroll-mt-20">
