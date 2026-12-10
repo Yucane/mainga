@@ -5967,14 +5967,25 @@ function Legal({ page, onNavigate }) {
 
           <Section title="Porque existe a Mainga">
             <p className="mb-2">
-              A Mainga nasceu de uma perda que não devia ter acontecido. Um mês, a filha de uma amiga
-              da família perdeu a vida. Não por falta de tratamento, nem de esperança. Por falta de um
-              doador de sangue a tempo. Quando a família precisou, a única forma de procurar ajuda foi
-              publicar no estado do WhatsApp e esperar que alguém visse, partilhasse, e chegasse a tempo.
+              A Mainga nasceu por causa de uma menina muito próxima de nós, que perdeu a vida por falta de
+              um doador de sangue a tempo. Não faltou tratamento, nem esperança, nem amor. Faltou sangue, e
+              faltou quem soubesse que ele era preciso.
+            </p>
+            <p className="mb-2">
+              Quando a família precisou, a única forma de pedir ajuda foi publicar no estado do WhatsApp e
+              esperar que alguém visse, partilhasse e chegasse a tempo.
             </p>
             <p>
-              Isso não devia depender de sorte, nem de quantos seguidores alguém tem. Devia ser tão simples
-              como abrir uma aplicação e encontrar quem pode ajudar. A Mainga existe para ser essa ponte.
+              Foi por ela que criámos esta aplicação, para ajudar as famílias. Encontrar um doador não devia
+              depender de sorte, nem de quantos seguidores alguém tem. Devia ser tão simples como abrir uma
+              aplicação e ver quem pode ajudar. A Mainga existe para ser essa ponte.
+            </p>
+          </Section>
+
+          <Section title="O nosso compromisso">
+            <p>
+              Nós não lucramos com sangue. Não cobramos aos doadores nem às famílias, e não vendemos sangue
+              nem contactos.
             </p>
           </Section>
 
@@ -5993,8 +6004,8 @@ function Legal({ page, onNavigate }) {
               ajude" se mede em minutos, não em dias.
             </p>
             <p>
-              A Mainga é um projecto comunitário, feito por alguém que decidiu que esta
-              dor não devia repetir-se para mais ninguém.
+              A Mainga é um projecto comunitário, feito por quem viu esta dor de perto e decidiu que
+              ela não devia repetir-se para mais ninguém.
             </p>
           </Section>
         </>
